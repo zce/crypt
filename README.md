@@ -36,6 +36,19 @@ fixtures, commit messages and this README are in English.
 
 ---
 
+## Design prototype: Schema v1 and fill model (in review)
+
+Before changing import again, the next internal model is being prototyped separately:
+
+- **Design document**: [`docs/PROTOTYPE.md`](docs/PROTOTYPE.md) — Site/Account/FillPolicy schema, capability filtering, full fill-decision priority table, worked examples and open questions.
+- **Contract files**: `schema/vault.schema.json` (JSON Schema draft 2020-12), `fixtures/vault.example.json`, `src/prototype/schema.ts`, `src/prototype/fill-engine.ts`.
+- **Interactive page**: run `npm run prototype` and open `http://127.0.0.1:4173/prototype.html` (or after `npm run build`, open `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`). It lets you edit per-site fill policy/default account, simulate page inputs and username hints, and see the resulting `fill / choose / none` decision and write plan.
+- **Scope**: the prototype is additive. The 0.2.1 panel, import pipeline and content script below are unchanged; import will be redesigned against this schema after the model and fill policy are agreed.
+
+Core prototype idea: a `Vault` contains `sites` grouped by registrable domain; each `Site` owns a `fill` policy (`auto | choose | off` + optional default account) and one or more `accounts` (same username allowed, no stored "conflict" concept); import provenance/history is intentionally excluded from the stored model.
+
+---
+
 ## Features
 
 - **Full-page management panel** opened by the toolbar button (or the extension's
@@ -536,6 +549,7 @@ npm run test        # vitest run
 npm run test:watch  # vitest watch
 npm run typecheck   # tsc --noEmit
 npm run extension-id
+npm run prototype   # Vite dev server for /prototype.html on 127.0.0.1:4173
 node scripts/update-psl.mjs       # refresh offline PSL (network needed)
 node scripts/generate-icons.mjs   # regenerate public/icons/*.png
 ```
@@ -544,11 +558,14 @@ node scripts/generate-icons.mjs   # regenerate public/icons/*.png
 
 ```text
 crypt/
-├── fixtures/                    # synthetic Apple, Proton (legacy + real export layout) CSVs
+├── fixtures/                    # synthetic Apple/Proton CSVs + vault.example.json
+├── schema/vault.schema.json     # prototype Vault v1 JSON Schema
+├── docs/PROTOTYPE.md            # schema + fill model design doc / open questions
 ├── public/
 │   ├── manifest.json            # MV3, full-page action, content script, stable key
 │   └── icons/
 ├── panel.html                   # full-page management panel entry
+├── prototype.html               # design prototype page (schema + fill simulator)
 ├── scripts/                     # extension-id, PSL refresh, icon generator
 ├── src/
 │   ├── background.ts            # action -> panel tab; credential/OTP replies
@@ -565,7 +582,8 @@ crypt/
 │   │   ├── providers/           # provider interface, registry, Apple, Proton
 │   │   ├── import/              # normalize, batch dedupe, reconcile, preview
 │   │   └── storage/idb.ts       # plaintext local vault (crypt-local)
-│   └── panel/                   # main.ts, dom.ts, styles.css (Chinese UI)
+│   ├── panel/                   # main.ts, dom.ts, styles.css (Chinese UI)
+│   └── prototype/               # schema.ts, fill-engine.ts, main.ts, styles.css (design prototype)
 ├── tests/                       # Vitest unit tests
 ├── THIRD_PARTY_NOTICES.md       # PSL MPL-2.0 notice
 ├── package.json, tsconfig.json, vite.config.ts, vitest.config.ts
@@ -576,7 +594,7 @@ crypt/
 
 ```bash
 npm run test
-# 9 test files, 106 tests, all passing (no browser required)
+# 11 test files, 131 tests, all passing (no browser required)
 ```
 
 - `tests/csv.test.ts`: RFC 4180 quotes, commas, escaped quotes, multi-line notes,
@@ -602,6 +620,14 @@ npm run test
   non-secret payload shape.
 - `tests/group.test.ts`: grouping by primary registrable domain, multiple
   accounts/subdomains under one domain, domainless records last, empty vault.
+- `tests/prototype-schema.test.ts`: JSON Schema + Ajv agreement on the example
+  vault, run-time normalization, uniqueness/default-account/domain invariants,
+  registrable-domain rules, ungrouped-site constraints, hostname → site matching
+  and PSL/local-host boundaries.
+- `tests/fill-engine.test.ts`: capability filtering, fill-plan construction,
+  every fill-decision code (single/default/hint/ambiguous/unknown/explicit/choose/
+  off/empty), explicit-choice precedence and stale/ineligible choice fallback,
+  `resolveForHost` end-to-end.
 - `tests/vault.test.ts`: payload validation/normalization, import history cap,
   blocked preview rejection.
 - `tests/manifest.test.ts`: MV3 contract, full-page action (no popup), options
@@ -661,6 +687,13 @@ credentials). All 77 browser checks passed:
   URLs Only` shows `forum.example.org +1` from `autofillUrls`.
 - No page exceptions, no console errors, and no requests beyond local test pages
   and extension assets.
+
+The separate prototype page was loaded from `dist/` in the same Helium build and
+verified with 17 browser checks: initial default-account fill, masked/revealed
+plan values, live TOTP row, policy editing and JSON view updates, chooser
+candidate click → explicit selection, `choose` mode with one account, single-mail
+fill with TOTP, unknown username chooser, OTP-only capability filtering, no match
+and `off` policy, with no page errors or external requests.
 
 ### Updating offline PSL and icons
 

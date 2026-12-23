@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:crypt:vault-schema:1",
+  "title": "Crypt Vault Schema v1 (prototype)",
+  "description": "Internal data model for Crypt: sites grouped by registrable domain, each holding one or more accounts, plus per-site fill policy. Import provenance and import history are intentionally not part of this schema. Run-time validation additionally enforces unique ids and defaultAccountId references.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "sites"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "sites": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/site"
+      }
+    }
+  },
+  "$defs": {
+    "fillMode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "choose",
+        "off"
+      ],
+      "description": "auto = fill when unambiguous, hinted or a default exists; choose = always show the account chooser; off = never autofill this site."
+    },
+    "fillPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/fillMode"
+        },
+        "defaultAccountId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Account used by mode=auto when no username hint identifies another account. Must reference an account in the same site."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "off"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "properties": {
+              "defaultAccountId": {
+                "type": "null"
+              }
+            },
+            "type": "object"
+          }
+        }
+      ]
+    },
+    "totp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "secret",
+        "algorithm",
+        "digits",
+        "period"
+      ],
+      "properties": {
+        "secret": {
+          "type": "string",
+          "pattern": "^[A-Z2-7]+$",
+          "description": "Normalized Base32 secret (uppercase, no spaces or padding)."
+        },
+        "algorithm": {
+          "type": "string",
+          "enum": [
+            "SHA1",
+            "SHA256",
+            "SHA512"
+          ]
+        },
+        "digits": {
+          "type": "integer",
+          "enum": [
+            6,
+            7,
+            8
+          ]
+        },
+        "period": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "issuer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "account": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "username",
+        "password"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Globally unique, stable account id."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable label; distinguishes accounts sharing a username."
+        },
+        "username": {
+          "type": "string",
+          "description": "Login identifier. May be empty for TOTP-only accounts."
+        },
+        "password": {
+          "type": "string",
+          "description": "Password. May be empty for TOTP-only accounts."
+        },
+        "totp": {
+          "$ref": "#/$defs/totp"
+        },
+        "urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "Reference login URLs only; matching is based on the site domain."
+        },
+        "notes": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "domain",
+        "fill",
+        "accounts"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique, stable site-group id."
+        },
+        "domain": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Grouping and matching unit. A registrable domain (eTLD+1) such as example.co.uk, or an exact localhost/IP host for local services, or null for an ungrouped site (fill.mode must be off)."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Display label; required when domain is null."
+        },
+        "fill": {
+          "$ref": "#/$defs/fillPolicy"
+        },
+        "accounts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/account"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "domain": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "domain"
+            ]
+          },
+          "then": {
+            "required": [
+              "label"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fill": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "const": "off"
+                  },
+                  "defaultAccountId": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

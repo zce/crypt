@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "sites": [
+    {
+      "id": "site-example-co-uk",
+      "domain": "example.co.uk",
+      "label": "Example Shop",
+      "fill": {
+        "mode": "auto",
+        "defaultAccountId": "acct-shop-work"
+      },
+      "accounts": [
+        {
+          "id": "acct-shop-personal",
+          "title": "Example Shop（个人）",
+          "username": "alice@example.com",
+          "password": "synthetic-shop-personal-pass",
+          "totp": {
+            "secret": "JBSWY3DPEHPK3PXP",
+            "algorithm": "SHA1",
+            "digits": 6,
+            "period": 30,
+            "issuer": "Example Shop",
+            "account": "alice@example.com"
+          },
+          "urls": [
+            "https://shop.example.co.uk/account"
+          ],
+          "tags": [
+            "personal"
+          ]
+        },
+        {
+          "id": "acct-shop-work",
+          "title": "Example Shop（工作）",
+          "username": "alice@example.com",
+          "password": "synthetic-shop-work-pass",
+          "totp": {
+            "secret": "MFRGGZDFMZTWQ2LK",
+            "algorithm": "SHA256",
+            "digits": 8,
+            "period": 60,
+            "issuer": "Example Shop"
+          },
+          "urls": [
+            "https://shop.example.co.uk/account"
+          ],
+          "tags": [
+            "work"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "site-example-com",
+      "domain": "example.com",
+      "label": "Example Mail",
+      "fill": {
+        "mode": "auto",
+        "defaultAccountId": null
+      },
+      "accounts": [
+        {
+          "id": "acct-mail-personal",
+          "title": "Example Mail",
+          "username": "alice@example.com",
+          "password": "synthetic-mail-pass",
+          "totp": {
+            "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+            "algorithm": "SHA1",
+            "digits": 6,
+            "period": 30,
+            "issuer": "Example Mail",
+            "account": "alice@example.com"
+          },
+          "urls": [
+            "https://mail.example.com/login"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "site-alice-github-io",
+      "domain": "alice.github.io",
+      "label": "GitHub Pages",
+      "fill": {
+        "mode": "choose",
+        "defaultAccountId": null
+      },
+      "accounts": [
+        {
+          "id": "acct-pages",
+          "title": "GitHub Pages",
+          "username": "alice",
+          "password": "synthetic-pages-pass",
+          "urls": [
+            "https://alice.github.io/login"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "site-example-org",
+      "domain": "example.org",
+      "label": "Example Forum",
+      "fill": {
+        "mode": "auto",
+        "defaultAccountId": null
+      },
+      "accounts": [
+        {
+          "id": "acct-forum-2024",
+          "title": "Example Forum（2024）",
+          "username": "alice@example.com",
+          "password": "synthetic-forum-pass",
+          "totp": {
+            "secret": "JBSWY3DPEHPK3PXP",
+            "algorithm": "SHA1",
+            "digits": 6,
+            "period": 30,
+            "issuer": "Example Forum"
+          },
+          "urls": [
+            "https://forum.example.org/login"
+          ]
+        },
+        {
+          "id": "acct-forum-old",
+          "title": "Example Forum（旧）",
+          "username": "alice-old@example.org",
+          "password": "synthetic-forum-old-pass",
+          "urls": [
+            "https://forum.example.org/login"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "site-ungrouped",
+      "domain": null,
+      "label": "无站点",
+      "fill": {
+        "mode": "off",
+        "defaultAccountId": null
+      },
+      "accounts": [
+        {
+          "id": "acct-intranet-legacy",
+          "title": "Intranet Legacy",
+          "username": "alice-local",
+          "password": "synthetic-intranet-pass",
+          "notes": "No URL; kept outside site matching and autofill."
+        }
+      ]
+    }
+  ]
+}
