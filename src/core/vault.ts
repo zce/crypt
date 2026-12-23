@@ -1,22 +1,3 @@
-import {
-  AUTH_FAILED_MESSAGE,
-  DEFAULT_KDF_PARAMS,
-  SALT_BYTES,
-  VaultAuthError,
-  KdfParamsError,
-  assertValidNewPassphrase,
-  bytesToBase64,
-  cloneKdfParams,
-  decryptBytes,
-  deriveKeyFromPassphrase,
-  encryptBytes,
-  randomBytes,
-  utf8Decode,
-  utf8Encode,
-  validateKdfParams,
-  validateSalt,
-} from './crypto';
-import type { Argon2idKdfParams, VaultCipher, VaultEnvelope } from './crypto';
 import { makeImportRecord } from './import/preview';
 import type { ImportPreview } from './import/preview';
 import { normalizeTotpConfig, TotpError } from './totp';
@@ -29,18 +10,7 @@ import type {
   VaultPayload,
 } from './model';
 
-export const VAULT_RECORD_SCHEMA_VERSION = 1 as const;
-
-/**
- * The ONLY data stored in IndexedDB. Every field is non-sensitive metadata:
- * schema version, versioned KDF parameters, salt, AES-GCM ciphertext (+ IV),
- * and timestamps. Item data lives exclusively inside cipher.ciphertext.
- */
-export interface VaultRecord extends VaultEnvelope {
-  schemaVersion: typeof VAULT_RECORD_SCHEMA_VERSION;
-  createdAt: string;
-  updatedAt: string;
-}
+export const IMPORT_HISTORY_LIMIT = 20;
 
 export class VaultFormatError extends Error {
   readonly code = 'VAULT_FORMAT';
@@ -50,8 +20,6 @@ export class VaultFormatError extends Error {
     this.name = 'VaultFormatError';
   }
 }
-
-export const IMPORT_HISTORY_LIMIT = 20;
 
 export function createEmptyPayload(nowIso: string): VaultPayload {
   return {
@@ -127,8 +95,7 @@ function parseItem(value: unknown): VaultItem {
   if (value.totp !== undefined) {
     if (!isRecord(value.totp)) throw new VaultFormatError('保险库 TOTP 信息无效。');
     try {
-      const totp = normalizeTotpConfig(value.totp as Partial<TotpConfig> & { secret: string });
-      item.totp = totp;
+      item.totp = normalizeTotpConfig(value.totp as Partial<TotpConfig> & { secret: string });
     } catch (error) {
       if (error instanceof TotpError) throw new VaultFormatError('保险库 TOTP 信息无效。');
       throw error;
@@ -166,7 +133,7 @@ function parseImportRecord(value: unknown): ImportRecord {
   return value as unknown as ImportRecord;
 }
 
-/** Runtime validation for decrypted vault payloads. */
+/** Runtime validation for locally stored vault payloads. Returns a normalized copy. */
 export function validateVaultPayload(value: unknown): VaultPayload {
   if (!isRecord(value)) throw new VaultFormatError('保险库内容格式无效。');
   if (value.schemaVersion !== VAULT_SCHEMA_VERSION) throw new VaultFormatError('不支持的保险库内容版本。');
@@ -186,155 +153,6 @@ export function validateVaultPayload(value: unknown): VaultPayload {
   };
 }
 
-export function serializePayload(payload: VaultPayload): Uint8Array {
-  return utf8Encode(JSON.stringify(payload));
-}
-
-export function deserializePayload(bytes: Uint8Array): VaultPayload {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(utf8Decode(bytes));
-  } catch {
-    throw new VaultFormatError('保险库内容无法解析。');
-  }
-  return validateVaultPayload(parsed);
-}
-
-function validateVaultRecordEnvelope(record: VaultRecord): void {
-  if (!isRecord(record)) throw new VaultFormatError('保险库记录无效。');
-  if (record.schemaVersion !== VAULT_RECORD_SCHEMA_VERSION) throw new VaultFormatError('不支持的保险库版本。');
-  if (typeof record.createdAt !== 'string' || typeof record.updatedAt !== 'string') throw new VaultFormatError('保险库记录时间无效。');
-  validateKdfParams(record.kdf);
-  validateSalt(record.salt);
-  if (!record.cipher || record.cipher.algorithm !== 'AES-256-GCM' || typeof record.cipher.iv !== 'string' || typeof record.cipher.ciphertext !== 'string') {
-    throw new VaultFormatError('保险库密文格式无效。');
-  }
-}
-
-export interface SealedVault {
-  record: VaultRecord;
-  key: Uint8Array;
-}
-
-/**
- * Creates a brand-new encrypted vault record with a fresh salt and key.
- * kdfParams is injectable for tests; production callers use DEFAULT_KDF_PARAMS.
- */
-export async function sealNewVault(
-  payload: VaultPayload,
-  passphrase: string,
-  kdfParams: Argon2idKdfParams = DEFAULT_KDF_PARAMS,
-  nowIso: string = new Date().toISOString(),
-): Promise<SealedVault> {
-  assertValidNewPassphrase(passphrase);
-  const kdf = cloneKdfParams(kdfParams);
-  const normalizedPayload: VaultPayload = {
-    ...validateVaultPayload(payload),
-    schemaVersion: VAULT_SCHEMA_VERSION,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-  const salt = randomBytes(SALT_BYTES);
-  const key = await deriveKeyFromPassphrase(passphrase, salt, kdf);
-  const cipher = await encryptBytes(key, serializePayload(normalizedPayload));
-  const record: VaultRecord = {
-    schemaVersion: VAULT_RECORD_SCHEMA_VERSION,
-    kdf,
-    salt: bytesToBase64(salt),
-    cipher,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-  return { record, key };
-}
-
-/** Re-encrypts an existing payload with the current key and a fresh random IV. */
-export async function resealVault(
-  record: VaultRecord,
-  payload: VaultPayload,
-  key: Uint8Array,
-  nowIso: string = new Date().toISOString(),
-): Promise<{ record: VaultRecord; payload: VaultPayload }> {
-  validateVaultRecordEnvelope(record);
-  const nextPayload: VaultPayload = {
-    ...validateVaultPayload(payload),
-    createdAt: record.createdAt,
-    updatedAt: nowIso,
-  };
-  const cipher: VaultCipher = await encryptBytes(key, serializePayload(nextPayload));
-  return {
-    record: { ...record, cipher, updatedAt: nowIso },
-    payload: nextPayload,
-  };
-}
-
-export interface OpenedVault {
-  record: VaultRecord;
-  payload: VaultPayload;
-  key: Uint8Array;
-}
-
-/** Derives the key and opens the vault. Auth failures throw VaultAuthError. */
-export async function openVaultRecord(record: VaultRecord, passphrase: string): Promise<OpenedVault> {
-  validateVaultRecordEnvelope(record);
-  const salt = validateSalt(record.salt);
-  const key = await deriveKeyFromPassphrase(passphrase, salt, record.kdf);
-  let plaintext: Uint8Array;
-  try {
-    plaintext = await decryptBytes(key, record.cipher);
-  } catch (error) {
-    key.fill(0);
-    if (error instanceof VaultAuthError) throw error;
-    throw new VaultAuthError(AUTH_FAILED_MESSAGE);
-  }
-  let payload: VaultPayload;
-  try {
-    payload = deserializePayload(plaintext);
-    if (payload.createdAt !== record.createdAt) throw new VaultFormatError('保险库时间信息不一致。');
-  } catch (error) {
-    key.fill(0);
-    throw error;
-  }
-  return { record, payload, key };
-}
-
-export interface ReencryptedVault {
-  record: VaultRecord;
-  payload: VaultPayload;
-  key: Uint8Array;
-}
-
-/**
- * Verifies the old passphrase, derives a fresh key from a new random salt and
- * re-encrypts the whole payload. The caller replaces the single IndexedDB
- * record atomically, so any failure before commit leaves the old vault intact.
- */
-export async function reencryptVaultRecord(
-  record: VaultRecord,
-  oldPassphrase: string,
-  newPassphrase: string,
-  kdfParams: Argon2idKdfParams = DEFAULT_KDF_PARAMS,
-  nowIso: string = new Date().toISOString(),
-): Promise<ReencryptedVault> {
-  assertValidNewPassphrase(newPassphrase);
-  const opened = await openVaultRecord(record, oldPassphrase);
-  opened.key.fill(0);
-  const kdf = cloneKdfParams(kdfParams);
-  const salt = randomBytes(SALT_BYTES);
-  const newKey = await deriveKeyFromPassphrase(newPassphrase, salt, kdf);
-  const payload: VaultPayload = { ...opened.payload, updatedAt: nowIso };
-  const cipher = await encryptBytes(newKey, serializePayload(payload));
-  const nextRecord: VaultRecord = {
-    schemaVersion: VAULT_RECORD_SCHEMA_VERSION,
-    kdf,
-    salt: bytesToBase64(salt),
-    cipher,
-    createdAt: record.createdAt,
-    updatedAt: nowIso,
-  };
-  return { record: nextRecord, payload, key: newKey };
-}
-
 /** Builds the next payload after a confirmed import. */
 export function applyImportToPayload(
   payload: VaultPayload,
@@ -352,5 +170,3 @@ export function applyImportToPayload(
     updatedAt: nowIso,
   };
 }
-
-export { KdfParamsError };

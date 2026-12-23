@@ -1,0 +1,424 @@
+// Silent autofill content script. It is bundled as a standalone classic
+// script (no imports/exports) and injected into http/https pages and frames.
+// It never adds UI, never logs credentials, and never submits forms.
+(() => {
+  'use strict';
+
+  interface Credential {
+    id: string;
+    title: string;
+    username: string;
+    password: string;
+    hasTotp: boolean;
+  }
+
+  interface UsernameCandidate {
+    input: HTMLInputElement;
+    score: number;
+  }
+
+  type OtpTarget =
+    | { kind: 'single'; input: HTMLInputElement }
+    | { kind: 'segmented'; boxes: HTMLInputElement[] };
+
+  const MSG_GET_MATCHES = 'CRYPT_GET_MATCHES';
+  const MSG_GET_OTP = 'CRYPT_GET_OTP';
+
+  const USERNAME_HINT = /user|email|e-mail|login|account|identifier|用户名|邮箱|账号|帐号/;
+  const OTP_HINT = /one-time-code|otp|totp|2fa|mfa|two.?factor|verif|passcode|security.?code|auth.?code|code|验证码|校验码|动态码|安全码|两步验证|双重验证/;
+  const NOISY_HINT = /search|query|coupon|promo|newsletter|subscribe|captcha|country|phone|postal|zip|cvv|cvc|invite|搜索|优惠|订阅|国家|邮编|电话|邀请/;
+  const NOISY_FORM = /newsletter|subscribe|search|promo|coupon|sign.?up|register|create.?account|forgot|reset|搜索|订阅|优惠|活动|注册|找回/;
+
+  const filledFields = new WeakSet<HTMLInputElement>();
+  let credentialPromise: Promise<Credential[]> | null = null;
+  let credentialCount = 0;
+  let credentialFetchedAt = 0;
+  let refreshNextScan = false;
+  let scanTimer: number | undefined;
+  let scanInFlight = false;
+  let rescanRequested = false;
+
+  function typeOf(input: HTMLInputElement): string {
+    return (input.getAttribute('type') || 'text').toLowerCase();
+  }
+
+  function isVisible(input: HTMLInputElement): boolean {
+    if (input.disabled || input.readOnly) return false;
+    const type = typeOf(input);
+    if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset' || type === 'checkbox' || type === 'radio' || type === 'file' || type === 'image' || type === 'range' || type === 'color') {
+      return false;
+    }
+    if (input.getAttribute('aria-hidden') === 'true') return false;
+    const style = window.getComputedStyle(input);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+    const rect = input.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || rect.right <= 0 || rect.bottom <= 0) return false;
+    return true;
+  }
+
+  function visibleInputs(): HTMLInputElement[] {
+    return Array.from(document.querySelectorAll('input')).filter((input) => isVisible(input));
+  }
+
+  function hintOf(input: HTMLInputElement): string {
+    const data = input.dataset || {};
+    const dataText = Object.keys(data)
+      .map((key) => key + ' ' + (data[key] ?? ''))
+      .join(' ');
+    return [
+      input.getAttribute('autocomplete') || '',
+      input.name || '',
+      input.id || '',
+      input.placeholder || '',
+      input.getAttribute('aria-label') || '',
+      input.getAttribute('title') || '',
+      dataText,
+      typeof input.className === 'string' ? input.className : '',
+    ]
+      .join(' ')
+      .toLowerCase();
+  }
+
+  function formLooksNoisy(form: HTMLFormElement): boolean {
+    const controls = Array.from(form.querySelectorAll('button, input[type=submit], a'))
+      .slice(0, 20)
+      .map((element) => (element.textContent || (element as HTMLInputElement).value || '').trim())
+      .join(' ');
+    const text = [
+      form.id,
+      typeof form.className === 'string' ? form.className : '',
+      form.getAttribute('action') || '',
+      form.getAttribute('aria-label') || '',
+      controls,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return NOISY_FORM.test(text);
+  }
+
+  function isFillable(input: HTMLInputElement): boolean {
+    return !filledFields.has(input) && input.value.trim() === '';
+  }
+
+  function setField(input: HTMLInputElement, value: string): void {
+    if (filledFields.has(input)) return;
+    filledFields.add(input);
+    try {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(input, value);
+      else input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch {
+      filledFields.delete(input);
+    }
+  }
+
+  function normalizeUsername(value: string): string {
+    return value.trim().toLowerCase();
+  }
+
+  function requestCredentials(force = false): Promise<Credential[]> {
+    const now = Date.now();
+    const stale = force || (credentialCount === 0 && now - credentialFetchedAt > 3000);
+    if (!credentialPromise || (stale && now - credentialFetchedAt > 1000)) {
+      credentialFetchedAt = now;
+      credentialPromise = Promise.resolve()
+        .then(() => chrome.runtime.sendMessage({ type: MSG_GET_MATCHES }))
+        .then((response: unknown) => {
+          const raw =
+            response && typeof response === 'object' && Array.isArray((response as { matches?: unknown }).matches)
+              ? ((response as { matches: unknown[] }).matches)
+              : [];
+          const matches: Credential[] = [];
+          for (const entry of raw) {
+            if (!entry || typeof entry !== 'object') continue;
+            const record = entry as Record<string, unknown>;
+            if (typeof record.id !== 'string' || typeof record.username !== 'string' || typeof record.password !== 'string') continue;
+            matches.push({
+              id: record.id,
+              title: typeof record.title === 'string' ? record.title : '',
+              username: record.username,
+              password: record.password,
+              hasTotp: Boolean(record.hasTotp),
+            });
+          }
+          credentialCount = matches.length;
+          return matches;
+        })
+        .catch(() => {
+          credentialCount = 0;
+          return [] as Credential[];
+        });
+    }
+    return credentialPromise;
+  }
+
+  function requestOtp(id: string): Promise<string | null> {
+    return Promise.resolve()
+      .then(() => chrome.runtime.sendMessage({ type: MSG_GET_OTP, id }))
+      .then((response: unknown) => {
+        if (!response || typeof response !== 'object') return null;
+        const code = (response as { code?: unknown }).code;
+        return typeof code === 'string' && /^\d+$/.test(code) ? code : null;
+      })
+      .catch(() => null);
+  }
+
+  function collectUsernameCandidates(inputs: HTMLInputElement[], passwordInput?: HTMLInputElement): UsernameCandidate[] {
+    const candidates: UsernameCandidate[] = [];
+    const passwordForm = passwordInput?.form ?? null;
+    const inputsInForm = passwordInput
+      ? inputs.filter((candidate) => (passwordForm ? candidate.form === passwordForm : true))
+      : [];
+    for (const input of inputs) {
+      const type = typeOf(input);
+      if (!(type === 'text' || type === 'email' || type === 'tel')) continue;
+      if (input.maxLength === 1) continue;
+      if (passwordInput) {
+        const position = input.compareDocumentPosition(passwordInput);
+        if (!(position & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      }
+      const hint = hintOf(input);
+      if (NOISY_HINT.test(hint)) continue;
+      if (OTP_HINT.test(hint) && !USERNAME_HINT.test(hint)) continue;
+      if (!passwordInput && input.form && formLooksNoisy(input.form)) continue;
+      const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
+      let score = 0;
+      if (type === 'email') score += 6;
+      if (type === 'tel') score -= 2;
+      if (/username|email|e-mail/.test(autocomplete)) score += 5;
+      if (USERNAME_HINT.test(hint)) score += 4;
+      if (passwordInput) {
+        if (input.form && input.form === passwordForm) score += 3;
+        const distance = inputsInForm.indexOf(passwordInput) - inputsInForm.indexOf(input);
+        if (distance > 0 && distance <= 3) score += 4 - distance;
+      }
+      if (score >= 4) candidates.push({ input, score });
+    }
+    candidates.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const position = a.input.compareDocumentPosition(b.input);
+      if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+      if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+      return 0;
+    });
+    return candidates;
+  }
+
+  function currentUsernameValue(inputs: HTMLInputElement[], preferred?: HTMLInputElement): string {
+    if (preferred && preferred.value.trim()) return normalizeUsername(preferred.value);
+    for (const input of inputs) {
+      const type = typeOf(input);
+      if (type === 'password' || input.maxLength === 1) continue;
+      const hint = hintOf(input);
+      const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
+      const loginLike =
+        type === 'email' ||
+        /username|email|e-mail/.test(autocomplete) ||
+        (USERNAME_HINT.test(hint) && !NOISY_HINT.test(hint) && !OTP_HINT.test(hint));
+      if (loginLike && input.value.trim()) return normalizeUsername(input.value);
+    }
+    return '';
+  }
+
+  function selectCredential(matches: Credential[], usernameValue: string): Credential | null {
+    if (matches.length === 0) return null;
+    if (usernameValue) {
+      return matches.find((credential) => normalizeUsername(credential.username) === usernameValue) ?? null;
+    }
+    return matches[0] ?? null;
+  }
+
+  function otpSingleCandidates(inputs: HTMLInputElement[], passwords: HTMLInputElement[]): Array<{ input: HTMLInputElement; score: number }> {
+    const password = passwords.length === 1 ? passwords[0] : undefined;
+    const result: Array<{ input: HTMLInputElement; score: number }> = [];
+    for (const input of inputs) {
+      const type = typeOf(input);
+      if (!(type === 'text' || type === 'tel' || type === 'number')) continue;
+      if (input.maxLength === 1) continue;
+      const hint = hintOf(input);
+      if (NOISY_HINT.test(hint)) continue;
+      if (USERNAME_HINT.test(hint) && !OTP_HINT.test(hint)) continue;
+      const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
+      let score = 0;
+      if (autocomplete === 'one-time-code') score += 12;
+      if (/one-time-code|otp|totp|2fa|mfa|two.?factor/.test(hint)) score += 8;
+      if (/verif|passcode|security.?code|auth.?code|code|验证码|校验码|动态码|安全码|两步验证|双重验证/.test(hint)) score += 5;
+      if ((input.getAttribute('inputmode') || '').toLowerCase() === 'numeric' || type === 'number') score += 2;
+      if (password) {
+        if (input.form && input.form === password.form) score += 3;
+        if (password.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING) score += 1;
+      }
+      if (input === document.activeElement) score += 1;
+      if (score >= 4) result.push({ input, score });
+    }
+    result.sort((a, b) => b.score - a.score);
+    return result;
+  }
+
+  function withinAncestors(first: HTMLInputElement, second: HTMLInputElement): boolean {
+    let node: Element | null = first.parentElement;
+    for (let depth = 0; depth < 4 && node; depth += 1) {
+      if (node.contains(second)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function clusterHint(boxes: HTMLInputElement[]): string {
+    let extra = '';
+    for (const element of [boxes[0], boxes[0]?.parentElement, boxes[0]?.parentElement?.parentElement]) {
+      if (!element) continue;
+      extra +=
+        ' ' +
+        [element.id, typeof element.className === 'string' ? element.className : '', element.getAttribute('aria-label') || ''].join(' ');
+    }
+    return (boxes.map((box) => hintOf(box)).join(' ') + extra).toLowerCase();
+  }
+
+  function findOtpTarget(inputs: HTMLInputElement[], passwords: HTMLInputElement[]): OtpTarget | null {
+    const singles = otpSingleCandidates(inputs, passwords);
+    if (singles.length > 0) return { kind: 'single', input: singles[0]!.input };
+
+    const smallInputs = inputs.filter((input) => {
+      const type = typeOf(input);
+      if (!(type === 'text' || type === 'tel' || type === 'number' || type === 'password')) return false;
+      return input.getAttribute('maxlength') === '1' || input.maxLength === 1;
+    });
+    const clusters: HTMLInputElement[][] = [];
+    for (const input of smallInputs) {
+      const last = clusters[clusters.length - 1];
+      if (last && withinAncestors(last[0]!, input)) last.push(input);
+      else clusters.push([input]);
+    }
+    const password = passwords.length === 1 ? passwords[0] : undefined;
+    const candidates = clusters
+      .filter((cluster) => cluster.length >= 4 && cluster.length <= 10)
+      .map((cluster) => {
+        const hint = clusterHint(cluster);
+        const allNumeric = cluster.every(
+          (box) => (box.getAttribute('inputmode') || '').toLowerCase() === 'numeric' || typeOf(box) === 'number',
+        );
+        const looksLikeOtp = OTP_HINT.test(hint) || allNumeric;
+        let score = 0;
+        if (OTP_HINT.test(hint)) score += 5;
+        if (allNumeric) score += 2;
+        if (password && cluster[0]!.form && cluster[0]!.form === password.form) score += 2;
+        return { cluster, score, looksLikeOtp };
+      })
+      .filter((entry) => entry.looksLikeOtp)
+      .sort((a, b) => b.score - a.score);
+    const chosen = candidates[0];
+    if (!chosen) return null;
+    return { kind: 'segmented', boxes: chosen.cluster };
+  }
+
+  async function fillOtp(inputs: HTMLInputElement[], matches: Credential[], target: OtpTarget): Promise<void> {
+    if (target.kind === 'single') {
+      if (!isFillable(target.input)) return;
+      const usernameValue = currentUsernameValue(inputs);
+      const credential = selectCredential(matches, usernameValue);
+      if (!credential?.hasTotp) return;
+      const code = await requestOtp(credential.id);
+      if (!code) return;
+      if (!target.input.isConnected || !isFillable(target.input)) return;
+      setField(target.input, code);
+      return;
+    }
+    const boxes = target.boxes;
+    if (!boxes.every((box) => isFillable(box))) return;
+    const usernameValue = currentUsernameValue(inputs);
+    const credential = selectCredential(matches, usernameValue);
+    if (!credential?.hasTotp) return;
+    const code = await requestOtp(credential.id);
+    if (!code || code.length > boxes.length) return;
+    if (!boxes.every((box) => box.isConnected && isFillable(box))) return;
+    for (let index = 0; index < code.length; index += 1) {
+      setField(boxes[index]!, code[index]!);
+    }
+  }
+
+  async function scanPage(): Promise<void> {
+    const inputs = visibleInputs();
+    if (inputs.length === 0) return;
+    const passwords = inputs.filter((input) => typeOf(input) === 'password');
+    const passwordMode = passwords.length === 1;
+    const usernameCandidatesForPassword = passwordMode ? collectUsernameCandidates(inputs, passwords[0]) : [];
+    const usernameCandidatesOnly = passwords.length === 0 ? collectUsernameCandidates(inputs) : [];
+    const otpTarget = passwords.length <= 1 ? findOtpTarget(inputs, passwords) : null;
+
+    const hasWork = passwordMode || usernameCandidatesOnly.length > 0 || otpTarget !== null;
+    if (!hasWork) return;
+
+    const force = refreshNextScan;
+    refreshNextScan = false;
+    const matches = await requestCredentials(force);
+    if (matches.length === 0) return;
+
+    if (passwordMode) {
+      const passwordInput = passwords[0]!;
+      const userInput = usernameCandidatesForPassword[0]?.input;
+      const usernameValue = currentUsernameValue(inputs, userInput);
+      const credential = selectCredential(matches, usernameValue);
+      if (credential) {
+        if (userInput && isFillable(userInput) && credential.username) setField(userInput, credential.username);
+        if (isFillable(passwordInput) && credential.password) setField(passwordInput, credential.password);
+      }
+    } else if (passwords.length === 0 && usernameCandidatesOnly.length > 0) {
+      const userInput = usernameCandidatesOnly[0]!.input;
+      const credential = selectCredential(matches, normalizeUsername(userInput.value));
+      if (credential && isFillable(userInput) && credential.username) setField(userInput, credential.username);
+    }
+
+    if (otpTarget) await fillOtp(inputs, matches, otpTarget);
+  }
+
+  async function runScan(): Promise<void> {
+    if (scanInFlight) {
+      rescanRequested = true;
+      return;
+    }
+    scanInFlight = true;
+    try {
+      await scanPage();
+    } catch {
+      // Silent by design: a failed scan must never disturb the page.
+    } finally {
+      scanInFlight = false;
+      if (rescanRequested) {
+        rescanRequested = false;
+        scheduleScan(80);
+      }
+    }
+  }
+
+  function scheduleScan(delay = 100, refresh = false): void {
+    if (refresh) refreshNextScan = true;
+    if (scanTimer !== undefined) return;
+    scanTimer = window.setTimeout(() => {
+      scanTimer = undefined;
+      void runScan();
+    }, delay);
+  }
+
+  const observer = new MutationObserver(() => scheduleScan(140));
+  observer.observe(document.documentElement || document, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['type', 'autocomplete', 'name', 'id', 'style', 'class', 'hidden', 'maxlength', 'aria-hidden'],
+  });
+
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      if (event.target instanceof HTMLInputElement) scheduleScan(60, credentialCount === 0);
+    },
+    true,
+  );
+  window.addEventListener('pageshow', () => scheduleScan(80));
+  window.addEventListener('focus', () => scheduleScan(100, credentialCount === 0));
+
+  scheduleScan(80);
+})();

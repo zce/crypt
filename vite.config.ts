@@ -14,8 +14,9 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     rollupOptions: {
       input: {
-        popup: root + 'popup.html',
+        panel: root + 'panel.html',
         background: root + 'src/background.ts',
+        content: root + 'src/content/autofill.ts',
       },
       output: {
         entryFileNames: '[name].js',

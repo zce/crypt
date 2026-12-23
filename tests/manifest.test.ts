@@ -6,24 +6,36 @@ const root = new URL('../', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('public/manifest.json', root), 'utf8'));
 
 describe('MV3 manifest contract', () => {
-  it('declares Crypt as a Manifest V3 extension with minimal permissions', () => {
+  it('declares Crypt 0.2.0 with a full-page panel action and no extra permissions', () => {
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.name).toBe('Crypt');
-    expect([...manifest.permissions].sort()).toEqual(['activeTab', 'scripting', 'storage']);
+    expect(manifest.version).toBe('0.2.0');
+    expect(manifest.permissions ?? []).toEqual([]);
     expect(manifest.host_permissions).toBeUndefined();
     expect(manifest.optional_permissions).toBeUndefined();
-    expect(manifest.content_scripts).toBeUndefined();
     expect(manifest.web_accessible_resources).toBeUndefined();
     expect(manifest.externally_connectable).toBeUndefined();
   });
 
-  it('has a popup, a module service worker and a strict local CSP with WASM enabled', () => {
-    expect(manifest.action.default_popup).toBe('popup.html');
+  it('opens a full-page management panel from the toolbar action instead of a popup', () => {
+    expect(manifest.action.default_popup).toBeUndefined();
+    expect(manifest.action.default_title).toContain('Crypt');
+    expect(manifest.options_ui).toEqual({ page: 'panel.html', open_in_tab: true });
     expect(manifest.background).toEqual({ service_worker: 'background.js', type: 'module' });
-    expect(manifest.content_security_policy.extension_pages).toBe("script-src 'self' 'wasm-unsafe-eval'; object-src 'self'");
-    expect(manifest.content_security_policy.extension_pages).not.toContain("'unsafe-eval'");
-    expect(manifest.content_security_policy.extension_pages).not.toContain('unsafe-inline');
-    expect(manifest.content_security_policy.extension_pages).not.toContain('http');
+  });
+
+  it('injects the silent autofill content script on http/https pages and frames', () => {
+    expect(manifest.content_scripts).toHaveLength(1);
+    expect(manifest.content_scripts[0]).toEqual({
+      matches: ['http://*/*', 'https://*/*'],
+      js: ['content.js'],
+      run_at: 'document_idle',
+      all_frames: true,
+    });
+  });
+
+  it('relies on the default strict MV3 CSP (no custom relaxation)', () => {
+    expect(manifest.content_security_policy).toBeUndefined();
   });
 
   it('pins a stable extension key and derives the documented extension id', () => {
@@ -33,7 +45,6 @@ describe('MV3 manifest contract', () => {
     const digest = createHash('sha256').update(der).digest('hex');
     const id = digest.slice(0, 32).replace(/[0-9a-f]/g, (char) => String.fromCharCode(97 + Number.parseInt(char, 16)));
     expect(id).toBe('ndfflbnaomjameeonkhljaebcflhpbhg');
-    expect(manifest.key).toBe(JSON.parse(readFileSync(new URL('public/manifest.json', root), 'utf8')).key);
   });
 
   it('references icon assets that exist in the repository', () => {

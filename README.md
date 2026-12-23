@@ -1,176 +1,213 @@
 # Crypt
 
-**Crypt** is a local-only, encrypted personal password and TOTP vault built for
-[Helium](https://helium.computer/) (Chromium, Manifest V3). It treats **Apple
-Passwords on iOS as the single source of truth**: you manually export a CSV from
-Apple Passwords, import it one way into Crypt, and use Crypt to autofill logins
-and generate TOTP codes in Helium.
+**Crypt** is a local-only password and TOTP autofill companion for
+[Helium](https://helium.computer/) (Chromium, Manifest V3). Apple Passwords on
+iOS remains the single source of truth: export a CSV manually, import it one way
+through Crypt's management panel, and let Crypt silently fill login forms in
+Helium.
 
 There is no server, native host, Apple ID login, telemetry, analytics, remote
-font/script/WASM, or any other runtime network request. The extension interface
-is in Simplified Chinese; source code, comments, tests, fixtures and this README
-are in English.
+font/script/WASM, or any other network request at runtime.
+
+Since **0.2.0** Crypt is intentionally much simpler:
+
+- **Full-page management panel only.** Clicking the toolbar icon opens
+  `panel.html` in a complete browser tab. There is no popup, onboarding, lock
+  screen, settings page, TOTP display, copy buttons, or per-item action UI.
+- **Silent autofill everywhere else.** On `http/https` pages (including frames)
+  Crypt watches the inputs and fills matching username, password and verification
+  code fields automatically. It injects no page UI, shows no banners/toasts on
+  sites, never logs credentials and never submits forms.
+- **No master passphrase or encryption layer.** The previous Argon2id/AES vault,
+  unlock/session/auto-lock machinery and the `hash-wasm` dependency were removed.
+  Imported records now live in plaintext in the extension's local IndexedDB
+  (`crypt-local`). This removes all unlock friction, but it also means anyone who
+  can read your browser profile can read the vault. See
+  [Security model and threat boundaries](#security-model-and-threat-boundaries).
+- **No runtime dependencies.** The extension bundle contains only project code
+  and the offline Public Suffix List data. Manifest V3's default strict CSP is
+  kept, and the extension requests **no permissions**; only its content script
+  runs on `http/https` pages to make silent autofill possible.
+
+The extension UI is in Simplified Chinese. Source code, comments, tests,
+fixtures, commit messages and this README are in English.
 
 ---
 
 ## Features
 
-- **One-way CSV import** for **Apple Passwords** and **Proton Pass**, with automatic
-  provider detection and manual override.
+- **Full-page management panel** opened by the toolbar button (or the extension's
+  Options entry): choose a CSV file, review a compact preview, confirm, inspect the
+  imported records, clear all data.
+- **Apple Passwords and Proton Pass CSV import** with automatic provider
+  detection and manual override.
 - **RFC 4180 CSV parser** supporting UTF-8 BOM, CRLF/LF, quoted commas, escaped
   quotes and multi-line notes; unknown columns are tolerated.
-- **Offline Public Suffix List** (ICANN + PRIVATE sections) bundled in the
-  extension for eTLD+1 / registrable-domain calculation. No network lookup.
-- **Merge with explicit conflicts**: identity is `registrableDomain + normalizedUsername`.
-  Identical secrets are merged; same identity with a different password/TOTP
-  never silently overwrites and is shown as a conflict in the preview.
-- **Snapshot replacement per provider**: re-importing a provider replaces that
-  provider's previous snapshot, updating surviving items and deleting items that
-  disappeared from the export. Items also supplied by another provider survive.
-- **Encrypted local vault** in IndexedDB. Only schema version, KDF parameters,
-  salt, ciphertext (+ IV) and timestamps are stored outside the ciphertext.
-- **Argon2id (WASM bundled locally)** + **AES-256-GCM** with a fresh random
-  12-byte IV for every encryption. Master passphrase creation, unlock, atomic
-  re-encryption on change, and an explicit unrecoverable reset flow are included.
-- **TOTP** generation with WebCrypto HMAC (SHA1 / SHA256 / SHA512, 6–8 digits,
-  configurable period). Live countdown, click/focus refresh, copy and fill.
-- **Autofill on user click** through `activeTab` + `chrome.scripting.executeScript`.
-  No `<all_urls>` host permission, no content script, and never auto-submits.
-- **Auto-lock** after 5 minutes idle by default (1 / 5 / 15 / 30 minutes in
-  settings). Browser restart always requires unlocking again.
-- **Strict Manifest V3 setup**: permissions are only `storage`, `activeTab`,
-  `scripting`; CSP has no JavaScript `'unsafe-eval'`, no `'unsafe-inline'` and no
-  remote origins — only the minimal `'wasm-unsafe-eval'` needed for the bundled
-  Argon2id WebAssembly module (see below).
+- **Offline Public Suffix List** (ICANN + PRIVATE, 10,632 rules) bundled in the
+  extension for eTLD+1 calculation; no network lookup.
+- **Merge with explicit conflicts**: same registrable domain + normalized
+  username + same password/TOTP parameters merges; a different password/TOTP is
+  kept as a separate record and shown in the import preview. Same-provider
+  re-import replaces that provider's snapshot, updating surviving items and
+  deleting records that disappeared.
+- **Silent autofill**: username + password on login forms, username on first
+  steps of multi-step logins, password on later steps, and fresh TOTP codes in
+  single or segmented verification-code inputs. Works with late-rendered SPA
+  forms and cross-origin login iframes. No auto-submit.
+- **No network calls**: no telemetry, analytics, remote assets, or runtime fetch
+  in the extension bundle.
 
 ---
 
 ## Install in Helium (Fedora)
 
-Requirements: Node.js 20+ and npm (built and tested with Node 26), plus Helium
-with Chromium 120+ (tested on **Helium 0.23.4.1 / Chromium 159**, Fedora 45).
+Requirements: Node.js 20+ and npm (built/tested with Node 26), Helium Chromium 120+
+(tested on **Helium 0.23.4.1 / Chromium 159**, Fedora 45).
 
 ```bash
 npm install
-npm run build        # runs typecheck + vite build, output in dist/
+npm run build        # typecheck + vite build, output in dist/
 npm run extension-id # prints the stable extension id from manifest "key"
 ```
 
 1. Open `helium://extensions`.
 2. Enable **Developer mode**.
-3. Click **Load unpacked** and select the `dist/` directory in this repository.
-4. Optional: pin **Crypt** to the toolbar for quick access.
+3. Click **Load unpacked** and select this repository's `dist/` directory.
+4. Optional: pin **Crypt** to the toolbar; clicking it opens the management panel.
 
-`dist/` is self-contained and can be loaded directly. After changing code, run
-`npm run build` again and press **Reload** on the Crypt card in
-`helium://extensions`. `npm run dev` runs Vite in watch mode and rewrites
-`dist/`; reload the extension after each rebuild.
+`dist/` is self-contained. After code changes run `npm run build` and press
+**Reload** on the Crypt card in `helium://extensions`; reload open tabs so their
+content scripts pick up the new version. `npm run dev` runs Vite in watch mode.
+
+Helium will show the standard content-script warning that Crypt can read and
+change data on websites. That access is required for automatic filling; Crypt
+itself requests no API permissions.
 
 ### Stable extension ID and `manifest.json` `key`
 
-`dist/manifest.json` contains a fixed `key` (a Base64 DER SubjectPublicKeyInfo
-public key). Chromium derives the unpacked extension ID from SHA-256 of that key:
+`dist/manifest.json` embeds a fixed `key` (Base64 DER SubjectPublicKeyInfo public
+key). Chromium derives the unpacked extension ID from SHA-256 of that key:
 
 ```text
 id = first 32 hex chars of SHA-256(key DER), mapped 0-9a-f -> a-p
 ```
 
-For the checked-in key the ID is:
+The checked-in key yields:
 
 ```text
 ndfflbnaomjameeonkhljaebcflhpbhg
 ```
 
-**Do not remove or change `key` in `public/manifest.json`** (and keep the built
-`dist/manifest.json` in sync). IndexedDB is isolated by extension origin
-(`chrome-extension://<extension-id>`). If the ID changes, the existing vault
-record is no longer visible and Crypt will look like a fresh install; the old data
-is still under the old origin but inaccessible to the new ID.
-
-- Reloading, restarting Helium, rebuilding `dist/`, or moving the unpacked
-  directory keeps the same ID as long as `key` is unchanged.
-- Keep a backup of `key` if you ever intend to regenerate or relocate the
-  extension package. Only the public key belongs in `manifest.json`; no private
-  key is committed or needed for unpacked loading.
-- If you intentionally regenerate the key, replace `key`, update
-  `tests/manifest.test.ts` and this README. The old vault cannot be migrated
-  automatically; exporting/importing CSV again is the only way to repopulate a
-  new ID. For the same reason, do not switch between temporary extension IDs.
+**Do not remove or change `key` in `public/manifest.json`.** IndexedDB is isolated
+by extension origin (`chrome-extension://<extension-id>`). If the ID changes, the
+existing local vault (`crypt-local`) is no longer visible and Crypt behaves like a
+fresh install. Reloading, restarting Helium, rebuilding `dist/` or moving the
+unpacked directory keeps the same ID as long as `key` is unchanged. Only the
+public key belongs in the manifest; no private key is committed.
 
 ```bash
-# How the manifest key was generated (for reference only)
+# Reference: how the manifest key was generated
 openssl genrsa -out crypt-key.pem 2048
 openssl rsa -in crypt-key.pem -pubout -outform DER | base64 -w0
 ```
 
+### Upgrading from the 0.1 encrypted/popup version
+
+0.2.0 uses a new IndexedDB database (`crypt-local`) and intentionally does not
+read the old encrypted `crypt` database. If an old vault exists, it remains
+untouched under the old database name until you clear extension data in Helium,
+but it cannot be unlocked or migrated by 0.2.0. Re-import your CSV through the new
+panel. If you want to remove the old encrypted data, clear site data for the
+extension or remove/re-add the extension (removing the extension also removes
+`crypt-local`).
+
 ---
 
-## Usage
+## Using Crypt
 
-### First run
+### Management panel
 
-1. Open the Crypt popup. On first use, create a **master passphrase** (at least 8
-   characters; a longer passphrase is strongly recommended) and confirm it.
-2. Crypt creates an empty encrypted vault and opens the import view.
-3. Click **选择 CSV 文件** and choose an Apple Passwords or Proton Pass CSV file
-   using the file picker. Crypt never reads the clipboard.
-4. Crypt auto-detects the provider from the header row. If detection fails or
-   confidence is low, choose the provider manually.
-5. Review the preview:
-   - **新增 / 更新 / 删除 / 重复合并 / 冲突 / 跳过·失败** counts
-   - snapshot-replacement warning (when items would be deleted)
-   - conflict groups (same registrable domain + username, different password/TOTP)
-   - items that will be deleted
-   - added/updated details and warnings/errors with row numbers
-6. Click **确认导入**. Only now is the final vault encrypted with a fresh IV and
-   written to IndexedDB in one atomic single-record transaction.
+Click the Crypt toolbar icon (or open the extension's Options); the full-page
+panel opens in a new tab.
 
-### Daily use
+**Import**
 
-- **Unlock** with the master passphrase. The unlocked session key and expiry live
-  only in memory / `chrome.storage.session`.
-- **Search** matches title, username, URLs, hosts, registrable domains, notes,
-  vault name and TOTP issuer/account. Passwords and TOTP secrets are never
-  searchable.
-- The **current tab's matching logins are pinned at the top** using exact host
-  match first, then subdomain and same-registrable-domain matches (PSL-aware;
-  `alice.github.io` never matches `bob.github.io`). Items without a URL are kept
-  and searchable but never pinned for a site.
-- Each card shows title, username, host, optional vault name and TOTP countdown.
-  Actions:
-  - **填充账号** — injects username and password into the active tab (no submit).
-  - **复制用户名** / **复制密码** — copies without displaying or logging the value.
-  - **TOTP** row (when configured): live code, countdown bar and seconds,
-    **复制** (copy fresh code) and **填入** (inject fresh code into the active tab).
-  - Clicking or focusing the TOTP row regenerates the code immediately. Codes are
-    computed from the current time, never reused after expiry.
-- **Lock** anytime from the header padlock. The UI removes every item from the DOM.
-- **Forgot passphrase**: from the lock screen choose *忘记主口令？清空保险库*.
-  After acknowledging that data cannot be recovered, the local vault is deleted
-  and you can start over. There is no recovery path.
+1. Click **选择 CSV 文件** and pick an Apple Passwords or Proton Pass CSV. Crypt
+   never reads the clipboard. Files up to 20 MB are read as UTF-8 text.
+2. Crypt detects the provider from the header row. The Provider selector stays
+   editable; if detection fails, choose the provider manually.
+3. Review the compact preview:
+   - single-line counts: **新增 / 更新 / 删除 / 冲突 / 合并** (and 跳过/失败 when rows
+     were rejected);
+   - a warning when snapshot replacement will delete old records;
+   - a conflict box listing both the existing and incoming entries (nothing is
+     overwritten);
+   - collapsible details for records that will be deleted and for warnings or
+     skipped rows;
+   - blocked files show the reasons and offer no confirm button.
+4. Click **确认导入**. The preview is reconciled in memory, then written to
+   IndexedDB in a single record replacement. Reloading the page keeps the vault.
 
-### Autofill behavior
+**Vault list** — the right-hand card lists imported records (title, username,
+host, TOTP pill, conflict pill). Passwords and TOTP secrets are never displayed.
 
-Filling runs only after a user click:
+**Clear data** — the header button asks for confirmation, then deletes the local
+vault record.
 
-```ts
-chrome.scripting.executeScript({ target: { tabId }, func: fillPage, args: [payload] })
-```
+### Silent autofill
 
-- Credentials mode finds visible password inputs. It chooses the focused password
-  input or the first visible one, then looks for the closest preceding visible
-  text/email/tel input as the username field (preferring email/username hints in
-  the same form and ignoring search, OTP, promo and other noisy fields).
-- Values are set through the native `HTMLInputElement.prototype.value` setter and
-  `input` + `change` events are dispatched, which works with many React/Vue forms.
-- TOTP mode prefers a single clearly hinted OTP input (`autocomplete="one-time-code"`,
-  OTP/TOTP/2FA/verification/code hints, numeric inputmode). It also makes a
-  best-effort attempt at groups of 4–10 single-character `maxlength="1"` inputs.
-- **No form is ever submitted**, no button is clicked, and the injected function
-  returns only a boolean summary (never field values). It runs only on
-  `http(s)` pages where `activeTab` grants temporary access after the toolbar
-  click; browser-internal pages cannot be filled.
-- Inline autofill (content script on every page) is intentionally not implemented.
+There is nothing to click on web pages. Crypt's content script runs at
+`document_idle` on `http://*/*` and `https://*/*` in all frames, watches DOM
+changes with a `MutationObserver`, and asks the service worker for credentials
+matching the current frame URL. It fills only when a saved record matches the
+site **and** the page looks like a login/verification flow.
+
+What it does:
+
+- **Site matching (stricter than import identity)**: exact host match wins, or
+  the page host is a subdomain of a saved host (saved `example.com` covers
+  `login.example.com`). A saved `mail.example.com` does **not** autofill on
+  `example.com` or on a sibling such as `forum.example.com`, so credentials are
+  not spread across services that merely share a registrable domain. PSL
+  boundaries still apply (`alice.github.io` never matches `bob.github.io`; visiting
+  `github.io` matches neither). IP/localhost records match only by exact host.
+  Records without URLs never autofill.
+- **Username + password**: when exactly one visible password field exists, Crypt
+  picks the credential (preferring one whose username already matches the
+  page's username/email field, otherwise the first deterministic match), fills
+  the closest preceding username/email input and the password field — only when
+  those fields are empty.
+- **Username-only step**: when there is no password field, a single strong
+  login-looking email/username input (not inside a search/newsletter/signup/
+  forgot-password form) gets the username. When the password step appears later,
+  the password is filled automatically.
+- **OTP/TOTP**: a visible single OTP input (`autocomplete="one-time-code"`, or
+  OTP/2FA/verification/code hints, or a numeric input near the password field)
+  receives a fresh code generated in the service worker, or 4–10
+  `maxlength="1"` boxes (with OTP hints or numeric inputmode) receive the digits
+  one per box. Works on OTP-only pages too.
+- **SPA / multi-step flows**: `MutationObserver` re-runs detection when new
+  inputs appear (email → password → OTP, late-rendered forms, etc.).
+- **Iframes**: `all_frames: true`; each frame matches credentials against its own
+  URL via the message sender, so embedded cross-origin login forms work.
+- **Non-destructive**: never overwrites a non-empty field, never refills an input
+  it already filled, never dispatches events on preserved fields. Uses the native
+  value setter and dispatches `input` + `change` events, then marks the field as
+  handled.
+- **Silent and safe by default**: no injected DOM/UI, no `console` logging, no
+  form submission, no button clicks, no cookies, no network.
+- **Conservative skips**: pages with two or more visible password fields
+  (sign-up/change-password), search boxes, promo-code fields, and newsletter
+  forms are left alone. Unrelated sites and pages without login-like inputs
+  produce no changes and no messages beyond the initial credential lookup (which
+  is skipped entirely when no login-like input exists).
+
+**Credential choice with multiple matches**: matching records are ordered by
+match strength, then title. If a username/email field is already filled or
+prefilled, the credential with that exact normalized username is used; if no
+saved username matches, Crypt does not guess a password. If there is no username
+hint on the page and several records match, the first record in that order is
+used. There is no account-switcher UI by design.
 
 ---
 
@@ -200,16 +237,15 @@ interface VaultItem {
   notes?: string;
   vault?: string;
   source: ItemSource;             // most recent contributing source
-  sources: ItemSource[];          // one current source per provider (provenance for merges)
+  sources: ItemSource[];          // one current source per provider
 }
 interface ItemSource { provider: string; batchId: string; row: number; importedAt: string; }
 ```
 
-`sources[]` extends the requested canonical fields so one merged login can remember
-which provider snapshots still supply it. `source` is always the most recently
-applied source and is also present in `sources`.
+`sources[]` lets a merged login remember which provider snapshots supply it;
+`source` is the most recent source.
 
-Vault payload (encrypted as a whole inside `cipher.ciphertext`):
+Stored payload in IndexedDB (`crypt-local` → store `vault` → key `data`, plaintext):
 
 ```ts
 interface VaultPayload {
@@ -224,259 +260,200 @@ interface VaultPayload {
 
 ### Normalization
 
-- URLs are parsed with a scheme added as `https://` when omitted. Only `http` and
-  `https` URLs produce hosts; the original string stays in `urls[]`. Hostnames are
-  lowercased, IDNs converted to punycode, and default ports never appear in
-  `hosts[]` (hosts are hostnames without ports). IPv4/IPv6 literals are kept as
-  exact-match hosts with no registrable domain. Invalid URLs are preserved in
-  `urls[]` with a warning and simply do not participate in site matching.
-- **Public Suffix List**: `src/core/psl.ts` implements the PSL algorithm
-  (exceptions prevail, otherwise the longest matching rule, implicit `*` default)
-  against a generated offline snapshot in `src/core/psl-data.ts` (both ICANN and
-  PRIVATE sections, Unicode rules converted to punycode). Examples:
-  `shop.example.co.uk -> example.co.uk`, `www.example.com.cn -> example.com.cn`,
-  `alice.github.io -> alice.github.io`; `github.io`, `co.uk`, `s3.amazonaws.com`
-  themselves have no registrable domain.
-- **Identity key** = primary registrable domain (from the first URL/domain in the
-  item) + `username.trim().toLowerCase()`. Username identity normalization is trim
-  + lowercase; the canonical username keeps original casing, trimmed.
-- Items with no URL — and items whose hosts yield no registrable domain (IPs,
-  localhost, public suffixes) — have no identity key. They are kept, searchable,
-  never merged by identity, and never matched by site ranking unless an exact host
-  match exists (IPs/localhost).
+- URLs are parsed with `https://` added when no scheme is present. Only
+  `http`/`https` URLs produce hosts; original strings stay in `urls[]`.
+  Hostnames are lowercased, IDNs converted to punycode, default ports removed.
+  IPv4/IPv6 literals are exact-match hosts without registrable domains. Invalid
+  URLs stay in `urls[]` with a warning and simply do not participate in matching.
+- **Offline Public Suffix List**: `src/core/psl.ts` implements the PSL algorithm
+  (exceptions prevail, otherwise longest rule, implicit `*` default) over the
+  generated snapshot in `src/core/psl-data.ts` (ICANN + PRIVATE sections, rules
+  converted to ASCII/punycode). Examples: `shop.example.co.uk -> example.co.uk`,
+  `www.example.com.cn -> example.com.cn`, `alice.github.io -> alice.github.io`;
+  `github.io`, `co.uk`, `s3.amazonaws.com` have no registrable domain.
+- **Identity key** = primary registrable domain (first URL/domain in the record) +
+  `username.trim().toLowerCase()`. The canonical username keeps its original
+  casing, trimmed.
+- Records with no URL — and hosts without a registrable domain (IPs, localhost,
+  public suffixes) — have no identity key. They are kept, never merged by
+  identity, and never matched by site autofill unless an exact host match exists.
 
-### Dedupe, conflicts and snapshot replacement (default behavior)
-
-All rules below happen **in memory** in the preview; nothing is written until
-confirmation.
+### Dedupe, conflicts and snapshot replacement (default rules)
 
 1. **Within one batch**
    - Same identity + same password and effective TOTP parameters
      (`secret`, `algorithm`, `digits`, `period`; issuer/account labels are merged,
-     not compared) → exact duplicate: merged into one candidate. URLs are unioned,
-     notes combined, missing labels filled. Counted in **重复合并 (merged)**.
-   - Same identity + different password or TOTP → conflict: **both rows are kept**
-     as separate items, marked in the preview conflict list (and with a conflict
-     badge in the vault). Nothing is overwritten.
-   - Domainless rows are each kept separate (no identity merge).
+     not compared) → one candidate; URLs unioned, notes combined, missing labels
+     filled. Counted as **合并 (merged)**.
+   - Same identity + different password or TOTP → **conflict**: both rows are kept
+     as separate records, listed in the conflict box, and flagged with a conflict
+     pill in the vault list. Nothing is overwritten.
+   - Domainless rows stay separate.
 2. **Different providers**
-   - Same identity + same password/TOTP → merged into one item carrying both
-     providers in `sources[]`. Existing non-empty fields are kept; new URLs are
-     added; missing notes/vault/TOTP labels are filled; differing notes are joined.
-     If content changes the item counts as **更新 (updated)**, otherwise as
-     **重复合并 (merged)**.
-   - Same identity + different password/TOTP → conflict: existing items are never
-     modified and the incoming item is added as another item; the preview shows all
-     entries in the group as *已有 / 本次导入*. Counted in **冲突 (conflicts)**.
-   - Domainless items from different providers never merge.
-3. **Same provider re-import = full snapshot replacement (default for every import)**
-   - Crypt removes that provider's old memberships from the vault. Items that also
-     belong to another provider remain (the other provider still supplies them);
-     provider-only items become candidates for carrying forward or deletion.
-   - An incoming row with the same identity and same secret merges into the
-     existing base item when one exists (or reuses a provider-only item). Unchanged
-     re-imports reuse the same item ID and are counted as **重复合并**.
-   - A single provider-only item whose password/TOTP changed is updated in place
-     (**更新**, change tags such as 密码/TOTP/标题/网址/笔记/Vault) rather than
-     self-conflicting.
-   - Provider-only items absent from the new export are **deleted** (**删除**),
-     propagating deletions. Deleting a row that is still supplied by another
-     provider only removes this provider's membership.
-   - If the new snapshot changes a password for an identity that another provider
-     still supplies with the old password, the result is a conflict: the old
-     provider-only item is not overwritten, the other provider's copy remains, and
-     the incoming row is kept separately.
+   - Same identity + same password/TOTP → one record carrying both providers in
+     `sources[]`, unioning URLs and filling missing metadata. Counts as **更新** if
+     content changed, otherwise **合并**.
+   - Same identity + different password/TOTP → existing records stay untouched,
+     the incoming record is added as another record, and the preview lists the
+     whole conflict group as *已有 / 本次导入*. Counted as **冲突**.
+   - Domainless records from different providers never merge.
+3. **Same-provider re-import = full snapshot replacement (default)**
+   - The provider's old memberships are stripped. Records still supplied by
+     another provider survive; provider-only records are carried forward or
+     deleted.
+   - Unchanged rows reuse the existing record ID and count as **合并**. A single
+     provider-only record whose password/TOTP/metadata changed is updated in place
+     (**更新**) rather than self-conflicting.
+   - Provider-only records missing from the new export are **deleted** (**删除**),
+     propagating deletions. Removing a row still supplied by another provider only
+     drops that provider's membership.
+   - If a changed password for an identity collides with a record still supplied
+     by another provider, both are kept as a conflict.
 4. **Blocked imports**
-   - Malformed CSV quoting, missing required columns, or a file with zero valid
-     rows cannot be committed. The preview proposes no changes, shows the
-     reasons, and the existing vault record is untouched.
-   - Unknown provider headers show *需要手动选择*; manual selection re-parses the
-     file and reports missing columns if incompatible.
-   - File size limit: 20 MB. Import history keeps the last 20 summaries; each
-     summary stores at most 100 issues (counts for omitted issues are retained).
+   - Malformed CSV quoting, missing required columns, or zero valid rows cannot
+     be committed; the preview shows reasons and changes nothing.
+   - Header sets that do not match Apple/Proton show *未识别，请手动选择*; choosing a
+     provider re-parses and reports missing columns if incompatible.
+   - Unknown/incompatible CSV is rejected; file limit 20 MB; history capped at 20
+     imports; each stored summary keeps at most 100 issues.
 
 ### Preview statistics
 
 | UI label | Field | Meaning |
 | --- | --- | --- |
-| 新增 | `added` | New items created |
-| 更新 | `updated` | Existing items whose content changed |
-| 删除 | `deleted` | Old provider-only items removed by snapshot replacement |
-| 重复合并 | `merged` | Incoming records merged as exact duplicates (including duplicate rows in the same batch, and unchanged re-imported rows) |
+| 新增 | `added` | New records created |
+| 更新 | `updated` | Existing records whose content changed |
+| 删除 | `deleted` | Old provider-only records removed by snapshot replacement |
 | 冲突 | `conflicts` | Incoming candidates whose identity group contains a different password/TOTP entry |
-| 跳过/失败 | `skipped` | Rows rejected and not imported (with reasons in issues) |
+| 合并 | `merged` | Incoming records merged as exact duplicates (including duplicate rows in one batch and unchanged re-imports) |
+| 跳过/失败 | `skipped` | Rows rejected and not imported (shown only when > 0) |
 
-`parsed` counts records that produced a candidate; for committable previews
-`parsed = added + updated + merged`. `conflicts` is a diagnostic that overlaps
-added/updated/merged. `warnings` counts non-fatal issues (for example an invalid
-OTPAuth value on one row, which imports the row without TOTP).
+For committable previews `parsed = added + updated + merged`; `conflicts` is a
+diagnostic that overlaps the other counters. Warnings cover non-fatal issues such
+as one invalid OTPAuth row (the record still imports without TOTP).
 
 ### Provider formats
 
 **Apple Passwords** (`src/core/providers/apple.ts`, fixture
-`fixtures/apple-sample.csv`)
-
-- Required headers: `Title,URL,Username,Password,Notes,OTPAuth` (case-insensitive
-  after header normalization).
-- `OTPAuth` accepts `otpauth://totp/...` or empty. HOTP or malformed URIs produce
-  a per-row warning and the item is imported without TOTP. One URL per row.
+`fixtures/apple-sample.csv`): required headers
+`Title,URL,Username,Password,Notes,OTPAuth` (case-insensitive). `OTPAuth` accepts
+`otpauth://totp/...` or empty; HOTP/malformed values produce a row warning and
+import the record without TOTP. One URL per row.
 
 **Proton Pass** (`src/core/providers/proton.ts`, fixture
-`fixtures/proton-sample.csv`)
+`fixtures/proton-sample.csv`): columns `name,url,username,password,totp,note,vault`
+in any order, unknown extra columns ignored. `name`, `username`, `password` are
+required; `url`, `totp`, `note`, `vault` are optional. `totp` accepts an
+`otpauth://totp/...` URI or a raw Base32 secret (case-insensitive, padding
+optional; defaults SHA1/6/30). `url` may contain multiple URLs separated by
+commas, whitespace, semicolons or line breaks. Invalid TOTP/URL values produce
+row warnings without dropping the row.
 
-- Columns: `name,url,username,password,totp,note,vault`; order may vary and
-  unknown extra columns are ignored/preserved in the parsed row map. `name`,
-  `username` and `password` are required; `url`, `totp`, `note`, `vault` are
-  optional.
-- `totp` accepts an `otpauth://totp/...` URI **or** a raw Base32 secret
-  (case-insensitive, padding optional; defaults SHA1/6/30).
-- `url` may contain multiple URLs separated by commas, whitespace, semicolons or
-  line breaks; each token is preserved and deduplicated.
-- Invalid TOTP/URL values produce per-row warnings; the row still imports.
+**Reserved for later** (in code as `PLANNED_PROVIDERS`, not shown in the panel
+yet): Chrome / Edge CSV, Firefox CSV, Bitwarden CSV, KeePassXC CSV.
 
-**Reserved for later** (listed in the settings Provider section as 预留, not
-selectable for import yet): Chrome / Edge CSV, Firefox CSV, Bitwarden CSV,
-KeePassXC CSV.
-
-No warning/error message ever contains a password, TOTP secret or raw
-`otpauth://` URI.
+Issue messages never include passwords, TOTP secrets or raw `otpauth://` URIs.
 
 ---
 
 ## Security model and threat boundaries
 
-### Cryptography and storage envelope
+### No encryption, no master passphrase (deliberate simplification)
 
-| Item | Implementation |
-| --- | --- |
-| KDF | **Argon2id** via `hash-wasm@4.13.0`, WASM bundled inline in `dist/popup.js` |
-| KDF profile version | `version: 1`, algorithm `argon2id`, memory `65536 KiB` (64 MiB), iterations `3`, parallelism `1`, hashLength `32` bytes |
-| Salt | Fresh random **16 bytes** (stored Base64) for vault creation and every passphrase change |
-| Cipher | **AES-256-GCM**, 32-byte key from Argon2id, fresh random **12-byte IV** generated for **every** encryption, 128-bit tag |
-| AAD | Fixed envelope context `crypt:vault-envelope:v1` |
-| Auth failure | Any wrong key / modified IV / modified ciphertext or tag / invalid base64 / tampered salt or mismatched KDF yields `认证失败：主口令错误或保险库数据已被篡改。` |
-| Passphrase change | Verifies old passphrase against the stored record, generates new salt, new key and new IV, re-encrypts the whole payload, replaces the single IndexedDB record in one transaction |
-| Reset | Explicit confirmation with mandatory acknowledgement; clears IndexedDB store and session storage; unrecoverable |
+Crypt 0.2.0 does **not** encrypt its local data and has no unlock step. Imported
+records — including titles, URLs, usernames, **passwords, TOTP secrets, notes and
+vault names**, plus import summaries — are stored as ordinary JavaScript objects
+in IndexedDB:
 
-The outer IndexedDB record (`crypt` database, `vault` object store, out-of-line key
-`vault`) contains **only**:
+- Database: `crypt-local` (version 1)
+- Object store: `vault` (out-of-line key `data`)
+- Also absent: `chrome.storage`, `localStorage`, `sessionStorage` usage.
 
-```json
-{
-  "schemaVersion": 1,
-  "kdf": { "algorithm": "argon2id", "version": 1, "memoryKiB": 65536, "iterations": 3, "parallelism": 1, "hashLength": 32 },
-  "salt": "<base64 16 bytes>",
-  "cipher": { "algorithm": "AES-256-GCM", "iv": "<base64 12 bytes>", "ciphertext": "<base64 ciphertext+tag>" },
-  "createdAt": "…",
-  "updatedAt": "…"
-}
-```
+Anyone or anything that can access this extension's browser profile data
+(DevTools on the extension, another process running as your OS user, a copied
+profile directory, backups) can read the vault. Protection now depends on your OS
+account and disk/profile security. If you need at-rest encryption, this version
+does not provide it. The 0.1 encrypted design is superseded; its old `crypt`
+database is not read or migrated.
 
-Titles, URLs, domains, usernames, passwords, TOTP secrets, notes, vault names,
-last-import summaries and history are all inside `cipher.ciphertext`.
+### Network, CSP and permissions
 
-### Why the CSP contains `'wasm-unsafe-eval'`
+- **Zero runtime dependencies.** `hash-wasm` and the WASM/Argon2id code were
+  removed. The built bundle has no `fetch`, XHR, WebSocket, `sendBeacon` or
+  remote URL code (Vite's module-preload polyfill is disabled).
+- **Default strict CSP.** `manifest.json` declares no custom
+  `content_security_policy`, so Chromium applies the default MV3 extension CSP
+  (`script-src 'self'; object-src 'self'`). No `unsafe-eval`, no WASM relaxation,
+  no inline or remote scripts.
+- **No API permissions.** `permissions` is absent/empty: no `storage`, no
+  `activeTab`, no `scripting`, no `tabs`, no `host_permissions`. Two things work
+  without them: `chrome.action.onClicked` → `chrome.tabs.create({ url: panel.html })`,
+  and the `content_scripts` declaration.
+- **Content script access is the one broad capability.** `content_scripts`
+  matches `http://*/*` and `https://*/*` in all frames at `document_idle`. This
+  grants host access to those pages (Helium shows the standard "read and change
+  data on websites" warning). It is required for silent automatic filling. Crypt
+  runs no content script on Chromium-internal pages, the Web Store, file:// or
+  `chrome-extension://` pages.
+- **Local messaging only.** Content scripts send `CRYPT_GET_MATCHES` and
+  `CRYPT_GET_OTP` to the service worker with `chrome.runtime.sendMessage`. The
+  worker checks `sender.id` and requires `sender.tab` (so only content scripts
+  are served), computes matches from **`sender.url`** (the frame URL, not a
+  page-supplied hostname), and returns only `{ id, title, username, password,
+  hasTotp }` for that frame. TOTP secrets never leave the service worker; OTP
+  codes are generated fresh there after re-checking that the requested record
+  matches the frame URL. No external messaging listener exists.
+- **Page scripts cannot call the extension.** The content script runs in the
+  isolated world; the page cannot access `chrome.runtime` or the credential cache.
+  Values are placed into the DOM via the native setter and `input`/`change`
+  events. Any script on the page can, of course, read values once they are in the
+  page's own inputs — that is inherent to autofill.
+- **No clipboard use, no logging, no injected UI.** The panel shows no passwords
+  or TOTP secrets; content scripts never `console.log` credentials and add no
+  DOM elements, banners or overlays.
 
-`public/manifest.json` sets:
+### Autofill risk boundaries
 
-```json
-"content_security_policy": {
-  "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
-}
-```
+- Credentials are sent only to frames whose URL matches a saved record (exact
+  host or a subdomain of a saved host). A malicious page on a matching
+  domain can still receive the autofilled password (as with any password manager)
+  and can read it from its inputs.
+- A page must have login-like inputs. Crypt **never** fills automatically into
+  two-or-more-password forms, search fields, promo-code fields or
+  newsletter/subscribe/sign-up-style forms. Username-only filling runs only for a
+  single strongly hinted input outside noisy forms; a false positive is still
+  possible on unusual login-like forms (for example, it might fill a saved email
+  into an account-recovery field).
+- Crypt does not submit forms or click buttons. Multi-step flows proceed only
+  when you click the site's own Next/Continue button and the next input appears.
+- The page can detect programmatic filling through the dispatched events.
+- Multiple matching records for one site: see the selection rule above. There is
+  no per-site credential picker or manual override UI.
 
-This is Chromium's default MV3 extension CSP plus the minimal token needed to
-compile the locally bundled Argon2id WebAssembly module. It does **not** enable
-JavaScript `eval`/`new Function` (`'unsafe-eval'` is absent), inline scripts,
-remote scripts, or remote WASM. The WASM bytes are embedded in `dist/popup.js`;
-there is no runtime fetch. If you prefer the default CSP without any extra token,
-the documented fallback would be PBKDF2-SHA256 with ≥600,000 iterations and a
-versioned parameter record, but this repository deliberately ships the stronger
-Argon2id default.
+### Threat boundaries summary
 
-### Session, auto-lock and browser restart
+**Handled by design**
 
-- Derived key bytes are kept in popup memory while unlocked and in
-  `chrome.storage.session` under `crypt.session` as
-  `{ key, createdAt, lastActivityAt, expiresAt }` so autofill remains usable
-  after the popup closes within the idle window. Decrypted items exist only in
-  popup memory; the service worker holds no vault data.
-- `chrome.storage.local` stores only `crypt.settings` (`autoLockMs`).
-  `localStorage` and `sessionStorage` are unused. Nothing sensitive is logged.
-- `chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })` is
-  requested; there are no content scripts in any case.
-- Default auto-lock is **5 minutes** of popup inactivity (options 1/5/15/30).
-  - The popup checks `expiresAt` every second; expiry immediately zeroes key
-    buffers (best effort), clears memory, removes the session key and shows only
-    the lock screen.
-  - A minimal service worker (`src/background.ts`) schedules the same deadline,
-    clears `crypt.session` at expiry even when the popup is closed, and keeps
-    itself alive with a 20-second extension API call only while a session exists.
-  - Every popup open validates `expiresAt` and decrypts with the session key before
-    showing anything. An expired session is cleared and never accepted.
-  - `chrome.runtime.onStartup` additionally clears any session; Chromium also
-    clears `chrome.storage.session` on browser restart, so a restart always
-    requires the master passphrase.
-- The unlocked session key in `chrome.storage.session` is raw key material by
-  design so the popup can re-open without re-running Argon2id. It lives in
-  browser-managed memory, is never written to disk by Crypt, and is cleared on
-  lock, expiry, reset, extension reload, and browser restart.
+- No network exfiltration by Crypt itself; no remote code, telemetry, analytics or
+  update channel.
+- No silent overwrites of existing records on import; conflicts are preserved and
+  shown; blocked files change nothing; clearing asks for confirmation.
+- No accidental overwrite of user-typed fields; no auto-submit; no content script
+  UI to leak data on pages.
+- No passwords/TOTP secrets rendered in the management panel or written to logs.
 
-### Network and permissions
+**Not protected against**
 
-- The extension bundle contains **no** `fetch`, `XMLHttpRequest`, WebSocket,
-  `sendBeacon`, remote URL, analytics or telemetry code. Vite's module-preload
-  polyfill is disabled so even the generated bundle has no fetch path. All assets
-  (scripts, CSS, WASM, icons) are local files in `dist/`.
-- `permissions`: **`storage`**, **`activeTab`**, **`scripting`** only.
-  - `storage`: settings in `storage.local` and session in `storage.session`.
-  - `activeTab`: temporary access to the active tab after clicking the Crypt
-    toolbar action (URL for match pinning, host access for injection).
-  - `scripting`: injects the self-contained `fillPage` function into the active
-    tab only on a user click.
-- There is **no** `host_permissions`, `<all_urls>`, `tabs`, `background`
-  persistent page, `web_accessible_resources`, or content script. The service
-  worker holds only lock-timer state and never sees decrypted data.
-- The popup does not read or write site cookies or form data. The fill function
-  returns only a status summary such as `{ ok: true, filledPassword: true }`.
-
-### Threat boundaries
-
-**Protected against**
-
-- Offline theft/disclosure of the IndexedDB record or browser profile files:
-  the vault payload is Argon2id-derived AES-256-GCM ciphertext with no plaintext
-  fields in the outer record.
-- Wrong master passphrase and tampering with salt, IV, ciphertext or GCM tag:
-  explicit authentication failure, no plaintext released.
-- Casual observation of a locked popup: locked UI renders no items and clears
-  decrypted state; auto-lock works while the popup is open or closed.
-- Silent credential overwrites during imports: conflicts are preserved and shown.
-- Accidental deletion via malformed/failed imports: blocked or transactional;
-  failed writes leave the previous single record intact.
-
-**Not protected against (out of scope)**
-
-- A compromised browser profile, malicious extension, or OS-level malware reading
-  popup memory or DevTools while the vault is unlocked. The unlocked session key is
-  accessible to extension contexts (and to anyone with debug access to them) by
-  design until lock/expiry.
-- Memory forensics or keyloggers capturing the master passphrase while typing;
-  JavaScript strings (passwords, TOTP secrets) cannot be reliably zeroed.
-- Clipboard snooping by other applications while copying passwords/TOTP codes.
-- Malicious web pages on which you click fill: any script on that page can read
-  values placed into its inputs; autofill is inherently visible to the page.
-  Crypt never fills automatically and never submits.
-- Plaintext CSV exports of Apple Passwords / Proton Pass sitting on disk or in
-  backups, or weak/guessable master passphrases.
-- Browser sync/backup of profile data, or loss of the browser profile/extension
-  ID leading to an inaccessible vault. There is no backup, export-to-CSV, or
-  recovery code feature.
-- Chromium's handling of memory-only session storage if it forcibly terminates the
-  service worker: in that unlikely case, the stale session record is never
-  accepted past `expiresAt` and is cleared on the next extension event/open, but
-  the in-memory `chrome.storage.session` entry might outlive the deadline until
-  then.
+- Anyone with access to your OS user session or browser profile can read the
+  plaintext local vault (no master passphrase/encryption).
+- Malware, keyloggers, malicious extensions, clipboard/password managers or
+  memory inspection while the browser is running.
+- Malicious websites on a matching domain reading autofilled inputs, or deceptive
+  login-like forms receiving a username-only fill.
+- Plaintext CSV exports on disk/backups, or losing the browser profile/extension
+  ID and therefore access to `crypt-local`.
+- Chromium's own handling of extension data at rest; OS disk encryption and
+  browser-profile isolation are your responsibility.
 
 ---
 
@@ -490,8 +467,8 @@ npm run test        # vitest run
 npm run test:watch  # vitest watch
 npm run typecheck   # tsc --noEmit
 npm run extension-id
-node scripts/update-psl.mjs             # refresh offline PSL (network needed)
-node scripts/generate-icons.mjs         # regenerate public/icons/*.png
+node scripts/update-psl.mjs       # refresh offline PSL (network needed)
+node scripts/generate-icons.mjs   # regenerate public/icons/*.png
 ```
 
 ### Project layout
@@ -500,227 +477,201 @@ node scripts/generate-icons.mjs         # regenerate public/icons/*.png
 crypt/
 ├── fixtures/                    # synthetic Apple / Proton CSV samples
 ├── public/
-│   ├── manifest.json            # MV3, stable key, permissions, CSP
-│   └── icons/                   # generated PNG icons
-├── popup.html                   # popup entry (Chinese UI)
-├── scripts/
-│   ├── extension-id.mjs         # derives extension id from manifest key
-│   ├── generate-icons.mjs       # dependency-free PNG icon generator
-│   └── update-psl.mjs           # offline PSL snapshot generator
+│   ├── manifest.json            # MV3, full-page action, content script, stable key
+│   └── icons/
+├── panel.html                   # full-page management panel entry
+├── scripts/                     # extension-id, PSL refresh, icon generator
 ├── src/
-│   ├── background.ts            # minimal lock-timer service worker
+│   ├── background.ts            # action -> panel tab; credential/OTP replies
+│   ├── content/autofill.ts      # standalone silent autofill content script
 │   ├── core/
-│   │   ├── model.ts             # canonical item/payload types + identity rules
+│   │   ├── model.ts             # canonical types + identity/conflict helpers
 │   │   ├── csv.ts               # RFC 4180 tokenizer/table
-│   │   ├── psl.ts, psl-data.ts  # offline Public Suffix List + algorithm
-│   │   ├── domain.ts            # URL/host normalization, eTLD+1, tab matching
+│   │   ├── psl.ts, psl-data.ts  # offline Public Suffix List
+│   │   ├── domain.ts            # URL/host normalization, eTLD+1, match scoring
 │   │   ├── totp.ts              # otpauth/Base32 parsing + WebCrypto TOTP
-│   │   ├── encoding.ts          # UTF-8/Base64/random helpers
-│   │   ├── crypto.ts            # Argon2id + AES-256-GCM primitives
-│   │   ├── vault.ts             # sealed record, open/reseal/re-encrypt, payload checks
-│   │   ├── session.ts           # settings/session/expiry pure helpers
-│   │   ├── search.ts            # search + current-tab ranking
-│   │   ├── messages.ts          # popup ↔ service worker message names
-│   │   ├── providers/           # provider interface, registry, Apple, Proton, roadmap
+│   │   ├── vault.ts             # payload validation, import application
+│   │   ├── autofill/match.ts    # pure site-match/autofill payload selection
+│   │   ├── providers/           # provider interface, registry, Apple, Proton
 │   │   ├── import/              # normalize, batch dedupe, reconcile, preview
-│   │   └── storage/             # IndexedDB + chrome.storage wrappers
-│   ├── popup/                   # main.ts state machine/views, dom.ts, styles.css
-│   └── ui/fill.ts               # self-contained injected fillPage()
+│   │   └── storage/idb.ts       # plaintext local vault (crypt-local)
+│   └── panel/                   # main.ts, dom.ts, styles.css (Chinese UI)
 ├── tests/                       # Vitest unit tests
-├── THIRD_PARTY_NOTICES.md       # hash-wasm MIT, PSL MPL-2.0
+├── THIRD_PARTY_NOTICES.md       # PSL MPL-2.0 notice
 ├── package.json, tsconfig.json, vite.config.ts, vitest.config.ts
-└── dist/                        # built, loadable unpacked extension
+└── dist/                        # built unpacked extension (panel/background/content)
 ```
 
 ### Tests
 
 ```bash
 npm run test
-# 9 test files, 108 tests, all passing (fast, no browser needed)
+# 8 test files, 100 tests, all passing (no browser required)
 ```
 
-Coverage highlights:
-
 - `tests/csv.test.ts`: RFC 4180 quotes, commas, escaped quotes, multi-line notes,
-  BOM, CRLF/CR/LF, blank lines, short/extra cells, unknown columns, malformed
-  quoting, duplicate/empty headers.
+  BOM, CRLF/CR/LF, blank lines, wrong widths, extra/unknown columns, missing
+  headers, malformed quoting.
 - `tests/domain-psl.test.ts`: offline PSL boundaries (`co.uk`, `com.cn`,
-  `github.io`, wildcard `*.ck` / exception `!www.ck`, Kawasaki wildcard/exception,
-  IDN punycode, IPs, public suffixes), URL normalization, multi-URL endpoints,
-  host match scoring.
+  `github.io`, wildcard `*.ck` / exception `!www.ck`, Kawasaki rules, IDN punycode,
+  IPs, public suffixes), URL normalization, multi-URL endpoints, host scoring.
 - `tests/totp.test.ts`: Base32 normalization, `otpauth://` parsing,
-  SHA1/SHA256/SHA512 RFC 6238 Appendix B vectors (8 digits), 6-digit truncation,
-  SHA256 + 8 digits + 60-second period, countdown boundary behavior, safe errors.
-- `tests/providers.test.ts`: Apple/Proton fixture parsing, auto-detection,
+  SHA1/SHA256/SHA512 RFC 6238 Appendix B vectors, 6-digit truncation, SHA256 +
+  8 digits + 60-second period, countdown boundaries, safe errors.
+- `tests/providers.test.ts`: Apple/Proton fixture parsing, detection,
   reordered/extra columns, raw Base32 vs URI TOTP, multi-URL splitting, per-row
   warnings without secret leakage, missing columns.
-- `tests/crypto.test.ts`: Argon2id profile validation, deterministic key
-  derivation, round-trip, wrong passphrase, tampered ciphertext/tag/IV/salt/
-  truncation/version, fresh IV and salt, reseal, atomic passphrase change,
-  serialized IndexedDB record plaintext-free checks, format validation.
-- `tests/reconcile.test.ts`: Apple import, idempotent re-import, in-place
-  password change, deletion propagation, Proton-over-Apple merge/conflict/
-  duplicate folding, Apple re-import over merged/conflicting vault, multi-URL
-  merge, cross-provider missing-TOTP conflict, domainless handling, within-batch
-  duplicates/conflicts, blocked files, warnings, last-import summaries.
-- `tests/search.test.ts`: search fields, passwords/TOTP secrets excluded,
-  current-tab pinning, PSL boundary matching, no-URL behavior.
-- `tests/session.test.ts`: auto-lock whitelist, session creation/touch/expiry,
-  malformed stored session rejection.
-- `tests/manifest.test.ts`: MV3 contract, minimal permissions, CSP, stable key →
-  extension ID, icon assets.
+- `tests/reconcile.test.ts`: merge/conflict/snapshot rules, duplicate folding,
+  in-place updates, deletion propagation, domainless records, blocked imports,
+  multi-URL merge, cross-provider conflict preservation.
+- `tests/autofill.test.ts`: site matching for frame URLs, exact and
+  parent-domain scoring, rejection of sibling/apex domains, conflict ordering,
+  PSL boundaries, host-only/no-URL exclusion, IP/localhost exact matches,
+  non-secret payload shape.
+- `tests/vault.test.ts`: payload validation/normalization, import history cap,
+  blocked preview rejection.
+- `tests/manifest.test.ts`: MV3 contract, full-page action (no popup), options
+  entry, single content script on `http/https` all frames, no API permissions,
+  default strict CSP, stable key → extension ID, icons.
 
-The fixtures are synthetic (`example.com`, `example.org`, `example.co.uk`,
-`example.net`, `alice.github.io`) and contain no real credentials. Never commit
-real exports.
+Fixtures are synthetic (`example.com`, `example.org`, `example.co.uk`,
+`example.net`, `alice.github.io`) with no real credentials. Never commit real
+exports.
 
 ### Browser verification notes
 
-The built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on
-Fedora 45** and exercised with a local-only HTTP test page (no public sites, no
-real credentials):
+Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
+45** and exercised with a local-only HTTP server (no public sites, no real
+credentials). All 49 browser checks passed:
 
-- Onboarding → vault creation (Argon2id default profile, ~0.33 s on the test
-  machine) → Apple CSV auto-detect → preview → confirm → 5 items.
-- IndexedDB record contained only the envelope fields and no plaintext needles
-  (titles, hosts, passwords, TOTP secrets, notes, passphrase); `chrome.storage.local`
-  had no vault data; `localStorage`/`sessionStorage` were empty;
-  `chrome.storage.session` held only the session record.
-- Lock → wrong passphrase authentication error → unlock; same Apple CSV re-import
-  previewed 0 added / 0 updated / 0 deleted / 5 merged; Proton CSV previewed 2
-  added / 3 updated / 1 merged / 1 conflict and retained both sides of the conflict.
-- Real toolbar-action popup (CDP `Extensions.triggerAction` in Helium with
-  `activeTab`): current-site `Example Mail` pinned, username/password filled via
-  `chrome.scripting.executeScript` with `input` + `change` events and no submit;
-  single OTP input and six single-character OTP boxes filled with the live TOTP;
-  no-OTP page returned a clear error without touching unrelated fields; copy
-  password worked; no external network requests were captured.
-- Passphrase change (new salt/IV/key), browser restart (locked, encrypted record
-  persisted, old passphrase rejected, new passphrase unlocked), snapshot deletion
-  while keeping Proton-backed items, malformed/unknown CSV blocked with no vault
-  change, and reset with mandatory acknowledgement were exercised.
-- Background service worker cleared `chrome.storage.session` at the idle deadline
-  while no popup was open; the next popup opened locked.
+- Toolbar action click opens `panel.html` as a full page tab (no popup); panel
+  renders the compact empty state, two-card layout, and requests no API
+  permissions.
+- Apple CSV import auto-detected: preview 5 new, confirm → 5 listed records, status
+  message, IndexedDB `crypt-local` plaintext record, panel shows no passwords or
+  TOTP secrets, reload persists.
+- Proton CSV import over Apple: preview 2 new / 3 updated / 0 deleted / 1 conflict
+  / 1 merged; conflict box lists *已有* and *本次导入* Shop entries; confirm → 7
+  records with conflict pills.
+- Silent autofill with no clicks: login page fills username + password (input and
+  change events, never submits), newsletter field untouched; email → password →
+  OTP three-step flow fills each step as it appears and matches an independent
+  Node TOTP computation; single OTP input, six segmented boxes, OTP-only page,
+  late-rendered SPA login form and cross-origin login iframe all fill silently;
+  user-typed password is preserved; signup (two passwords), search/promo/
+  newsletter forms and unrelated sites remain untouched.
+- Subset Apple snapshot preview: 0 new / 0 updated / 1 deleted / 1 conflict / 3
+  merged with deletion warning, details and conflict box; confirm removes the
+  Apple-only record while the Proton-backed item survives.
+- Clear data asks for confirmation, empties `crypt-local` and shows the empty
+  state.
+- No page exceptions, no console errors, and no requests beyond local test pages
+  and extension assets.
 
-### Updating the offline PSL and icons
+### Updating offline PSL and icons
 
 ```bash
 node scripts/update-psl.mjs
 # Fetches https://publicsuffix.org/list/public_suffix_list.dat, converts rules to
-# ASCII/punycode, sanitizes, and rewrites src/core/psl-data.ts.
+# ASCII/punycode and rewrites src/core/psl-data.ts.
 ```
 
-Builds never access the network; only this optional refresh script does. PSL data
-is subject to MPL 2.0 (see `THIRD_PARTY_NOTICES.md`). Icons are generated locally
-by `scripts/generate-icons.mjs` without dependencies.
+Builds never use the network; only this optional refresh script does. PSL data is
+subject to MPL 2.0 (see `THIRD_PARTY_NOTICES.md`). Icons are generated locally by
+`scripts/generate-icons.mjs`.
 
 ---
 
 ## Adding a provider
 
-Providers are self-contained adapters registered in `src/core/providers/index.ts`.
-The import pipeline, preview, reconciliation, UI detection and Provider list pick
-up new adapters automatically.
+Providers are adapters registered in `src/core/providers/index.ts`; the panel's
+Provider selector, import preview, reconciliation and autofill all use the
+registry automatically.
 
-1. Create `src/core/providers/<id>.ts` implementing `ImportProvider` from
-   `types.ts`:
+1. Create `src/core/providers/<id>.ts` implementing `ImportProvider`:
 
    ```ts
    export interface ImportProvider {
      id: string;
      displayName: string;
-     version: string;          // bump when parsing semantics change
-     description: string;      // engineering metadata; UI copy lives in providerDescription()
+     version: string;
+     description: string;
      fields: ProviderFieldMapping[];
-     fixture: string;          // synthetic, versioned fixture path under fixtures/
+     fixture: string;          // synthetic fixture path under fixtures/
      detect(headers: string[], sampleRows: string[][]): number; // 0..1 confidence
      parse(rows: CsvRecord[], context: ProviderContext): ProviderParseResult;
    }
    ```
 
-   - Headers reach `detect` and `context.headers` trimmed and lowercase; rows are
-     non-empty `CsvRecord` objects with `row` (1-based data row), `line` (physical
-     CSV line), `cells` and `values` (normalized header → string, including extra
-     unknown columns).
-   - `detect` should return `0` for unrelated headers. Confidence ≥ `0.6`
-     (`AUTO_DETECT_THRESHOLD`) auto-selects the top provider; ties or lower values
-     require manual selection.
-   - `parse` returns `{ items, warnings, errors, skipped }`. Each item is a
-     `ParsedProviderItem` with `title, urls, username, password, totp?, notes?,
-     vault?, source`. Set `source` to `{ provider: '<id>', batchId: context.batchId,
-     row: row.row, importedAt: context.importedAt }`.
-   - Use the helpers in `helpers.ts` (`findColumn`, `readColumn`, `fallbackTitle`,
-     `optionalText`, `parseOtpAuthField` / `parseProtonTotpField`,
-     `splitUrlList`, `invalidUrlWarnings`, `makeIssue`). Never include passwords,
-     TOTP secrets, raw `otpauth://` URIs or raw row content in issue messages.
-   - Reject incompatible headers with a single `missing_columns` error and
-     `skipped: rows.length`; otherwise per-row issues should be non-fatal where
-     possible (missing URL/TOTP still imports the row).
-2. Add the provider to `PROVIDERS` in `src/core/providers/index.ts` and remove its
-   entry from `PLANNED_PROVIDERS`. Add Chinese UI description in
-   `providerDescription()` in `src/popup/main.ts`.
-3. Add a synthetic fixture `fixtures/<id>-sample.csv` (no real data) and point
-   `fixture` at it.
-4. Add tests under `tests/` covering detection, parsing, warnings, unknown columns
-   and fixture expectations. Add at least one import/reconcile test if the provider
-   has special merge semantics.
-5. Update the README provider section and, if the KDF/security contract changes,
-   the relevant docs and tests.
+   - Headers reach `detect` and `context.headers` trimmed/lowercase. Rows are
+     non-empty `CsvRecord` objects with `row` (1-based data row), `line`,
+     `cells` and `values` (normalized header → string, including unknown columns).
+   - `detect` returns `0` for unrelated headers. Confidence ≥ `0.6`
+     (`AUTO_DETECT_THRESHOLD`) auto-selects the top provider; otherwise the user
+     chooses manually.
+   - `parse` returns `{ items, warnings, errors, skipped }`. Items are
+     `ParsedProviderItem` values with `title, urls, username, password, totp?,
+     notes?, vault?, source: { provider: '<id>', batchId: context.batchId,
+     row: row.row, importedAt: context.importedAt } }. Use `helpers.ts` for
+     column lookup, title fallback, TOTP/URL warnings and issues. Never put
+     passwords, TOTP secrets, raw `otpauth://` URIs or row content in issue
+     messages.
+   - Missing required headers should return one `missing_columns` error and
+     `skipped: rows.length`; prefer per-row warnings for invalid TOTP/URL values
+     so the row still imports.
+2. Add the provider to `PROVIDERS` and remove its entry from `PLANNED_PROVIDERS`
+   in `src/core/providers/index.ts`.
+3. Add a synthetic fixture `fixtures/<id>-sample.csv`.
+4. Add tests for detection, parsing, warnings, unknown columns and fixture
+   output; add reconcile coverage if the provider has special merge semantics.
+5. Update this README's provider section.
 
-The reserved roadmap entries (Chrome / Edge CSV, Firefox CSV, Bitwarden CSV,
-KeePassXC CSV) already have IDs, display names and roadmap descriptions; no parser
-or import path is implemented for them in this MVP.
+Reserved roadmap entries (Chrome/Edge CSV, Firefox CSV, Bitwarden CSV, KeePassXC
+CSV) have IDs/names/descriptions but no parser or panel entry yet.
 
 ---
 
 ## Known limitations and future extension points
 
-- **Single-user, single-vault, one browser profile.** No sync, sharing, multi-user
-  vaults, backup/export-to-CSV, or recovery codes. The only persistence is local
-  IndexedDB + settings.
-- **MVP import formats only.** Apple Passwords and Proton Pass are implemented.
-  Chrome/Edge, Firefox, Bitwarden and KeePassXC are interface/roadmap placeholders.
-  Files are read as UTF-8 text; UTF-16 CSV exports are not auto-detected. Strict
-  RFC quoting (e.g. characters after a closing quote) is reported as errors.
-- **No item editor or manual item creation.** Items change only through confirmed
-  CSV imports (or clearing the vault). Notes/URLs/TOTP labels merged across
-  providers keep the canonical content; if one provider later drops a shared item,
-  metadata originally contributed by it (for example an extra URL or appended note)
-  remains on the surviving item. Snapshot replacement is at provider membership
-  level, not per-field provenance.
-- **Autofill heuristics.** Only visible inputs in the top document are considered
-  (no shadow DOM / cross-origin iframe traversal); username detection only looks
-  at visible text-like inputs preceding the password field in the same page;
-  password-first forms with username after the password fill only the password.
-  TOTP filling supports single OTP inputs and simple 4–10 single-character box
-  groups; multi-step/login-with-OTP-only pages and custom widgets are best effort.
-  No inline autofill/content script and no auto-submit by design. Chrome-internal
-  pages, PDF viewer and some browser UI cannot be filled. Clicking an action on a
-  tab without `activeTab` (for example opening the popup URL manually) shows a
-  clear error.
-- **TOTP scope.** TOTP only (no HOTP, no Steam custom alphabet, no push approvals).
-  Digits 6–8; period 1–3600 seconds. Malformed/non-TOTP entries are kept without
-  TOTP plus a row warning.
-- **Auto-lock precision.** Popup-open expiry is enforced every second; background
-  expiry relies on the MV3 service worker keeping alive via a 20-second extension
-  API call. If Chromium force-kills the worker anyway, the session is still
-  rejected at every access once `expiresAt` passes and is cleared on the next
-  event/open (see Threat boundaries).
-- **Master passphrase policy.** Minimum 8 characters, no strength estimator beyond
-  the length hint; Argon2id cost is fixed at profile v1. Forgetting the passphrase
-  means data loss; reset is the only option.
-- **Import limits.** Files over 20 MB are rejected; import history is capped at 20
-  entries and stored issue details at 100 per import.
-- **KDF/WASM CSP.** Argon2id needs `'wasm-unsafe-eval'`. Environments that forbid
-  even that token would need the documented PBKDF2-SHA256 ≥600,000 fallback
-  (versioned KDF parameters already exist for such an evolution).
-- **CSV export/sync back to Apple Passwords.** Out of scope; Apple Passwords
-  remains the source of truth via manual export + import.
+- **No encryption or access control.** Passwords and TOTP secrets sit in plaintext
+  IndexedDB under the extension origin. This is the main trade-off of the
+  simplification; anyone with browser-profile access can read them.
+- **Silent autofill is heuristic.** It handles typical login forms, multi-step
+  email→password→OTP flows, late DOM updates and iframes, but not Shadow DOM/
+  closed components, `contenteditable` fields, CAPTCHAs or exotic custom
+  widgets. Forms with multiple visible password inputs are skipped to avoid
+  filling sign-up/change-password forms.
+- **One credential per page flow.** With several saved logins for the same site,
+  autofill uses the one matching an already-entered/prefilled username or the
+  first sorted match. There is no account switcher, per-site preference or manual
+  “fill” trigger. Conflict records both remain stored but autofill deterministically
+  prefers the first.
+- **No form submission, no injected UI, no clipboard actions.** By design there
+  are no on-page buttons, badges, TOTP display/copy controls or toast messages;
+  multi-step flows rely on the site's own buttons to advance and new inputs to
+  appear.
+- **No manual item editing or backup/export.** Records change only via confirmed
+  CSV imports or clearing. Merge provenance is per provider; if one provider drops
+  a shared record, metadata it contributed (extra URL/note/vault) can remain on
+  the surviving record.
+- **Panel list is a plain scrollable list** with no search/pagination; fine for
+  personal vault sizes. Imports are limited to 20 MB; import history keeps 20
+  summaries; stored issues cap at 100 per import.
+- **MVP providers only.** Apple Passwords and Proton Pass are implemented; CSV is
+  read as UTF-8 text (no UTF-16 auto-detection). Strict RFC quoting reports
+  characters after closing quotes as errors and blocks that file. Chrome/Edge,
+  Firefox, Bitwarden and KeePassXC are reserved interfaces only.
+- **TOTP scope.** TOTP only (no HOTP, no Steam custom alphabet, no push). Digits
+  6–8, period 1–3600 s; 4–10 segment boxes fill only when OTP hints or numeric
+  inputmode are present and the box count covers the code length.
+- **Upgrade path.** Old encrypted 0.1 vault data (`crypt` database) is ignored;
+  re-import the CSV. Keeping `manifest.json` `key` unchanged is essential for the
+  new `crypt-local` database to remain reachable.
 
 ---
 
 ## Privacy and licenses
 
-Crypt makes no network requests and collects no data. Runtime dependencies:
-`hash-wasm` (MIT). Offline PSL data is subject to MPL 2.0. See
-`THIRD_PARTY_NOTICES.md`.
+Crypt makes no network requests and collects no data. It has no runtime npm
+dependencies. Offline PSL data in `src/core/psl-data.ts` is subject to MPL 2.0
+(see `THIRD_PARTY_NOTICES.md`).
