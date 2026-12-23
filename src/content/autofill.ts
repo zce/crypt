@@ -27,9 +27,9 @@
   const MSG_GET_MATCHES = 'CRYPT_GET_MATCHES';
   const MSG_GET_OTP = 'CRYPT_GET_OTP';
 
-  const USERNAME_HINT = /user|email|e-mail|login|account|identifier|用户名|邮箱|账号|帐号/;
+  const USERNAME_HINT = /user|email|e-mail|login|account|identifier|phone|mobile|telephone|\btel\b|用户名|邮箱|账号|帐号|手机|电话/;
   const OTP_HINT = /one-time-code|otp|totp|2fa|mfa|two.?factor|verif|passcode|security.?code|auth.?code|code|验证码|校验码|动态码|安全码|两步验证|双重验证/;
-  const NOISY_HINT = /search|query|coupon|promo|newsletter|subscribe|captcha|country|phone|postal|zip|cvv|cvc|invite|搜索|优惠|订阅|国家|邮编|电话|邀请/;
+  const NOISY_HINT = /search|query|coupon|promo|newsletter|subscribe|captcha|country|postal|zip|cvv|cvc|invite|搜索|优惠|订阅|国家|邮编|邀请/;
   const NOISY_FORM = /newsletter|subscribe|search|promo|coupon|sign.?up|register|create.?account|forgot|reset|搜索|订阅|优惠|活动|注册|找回/;
 
   // Zero-width prefix distinguishes a native datalist selection from manual typing.
@@ -77,6 +77,27 @@
     return Array.from(document.querySelectorAll('input')).filter((input) => isVisible(input));
   }
 
+  function labelHint(input: HTMLInputElement): string {
+    const parts: string[] = [];
+    if (input.labels) {
+      for (const label of Array.from(input.labels)) {
+        const text = (label.textContent || '').replace(/\s+/g, ' ').trim();
+        if (text) parts.push(text.slice(0, 80));
+      }
+    }
+    const labelledBy = (input.getAttribute('aria-labelledby') || '').trim();
+    if (labelledBy) {
+      const root = input.getRootNode();
+      const lookupRoot = root instanceof ShadowRoot ? root : document;
+      for (const id of labelledBy.split(/\s+/)) {
+        const element = id ? lookupRoot.getElementById(id) : null;
+        const text = (element?.textContent || '').replace(/\s+/g, ' ').trim();
+        if (text) parts.push(text.slice(0, 80));
+      }
+    }
+    return parts.join(' ');
+  }
+
   function hintOf(input: HTMLInputElement): string {
     const data = input.dataset || {};
     const dataText = Object.keys(data)
@@ -84,11 +105,13 @@
       .join(' ');
     return [
       input.getAttribute('autocomplete') || '',
+      input.getAttribute('inputmode') || '',
       input.name || '',
       input.id || '',
       input.placeholder || '',
       input.getAttribute('aria-label') || '',
       input.getAttribute('title') || '',
+      labelHint(input),
       dataText,
       typeof input.className === 'string' ? input.className : '',
     ]
@@ -127,8 +150,8 @@
       if (setter) setter.call(input, value);
       else input.value = value;
       filledFields.add(input);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     } catch {
       // Leave the field alone if the page rejects writes.
     }
@@ -193,26 +216,29 @@
       : [];
     for (const input of inputs) {
       const type = typeOf(input);
-      if (!(type === 'text' || type === 'email' || type === 'tel')) continue;
+      if (!(type === 'text' || type === 'email' || type === 'tel' || type === 'search')) continue;
       if (input.maxLength === 1) continue;
-      if (passwordInput) {
-        const position = input.compareDocumentPosition(passwordInput);
-        if (!(position & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-      }
       const hint = hintOf(input);
       if (NOISY_HINT.test(hint)) continue;
       if (OTP_HINT.test(hint) && !USERNAME_HINT.test(hint)) continue;
       if (!passwordInput && input.form && formLooksNoisy(input.form)) continue;
       const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
+      const inputmode = (input.getAttribute('inputmode') || '').toLowerCase();
+      // A username input normally precedes the password field, but some
+      // DOM layouts/portals reverse the order; allow it with a small penalty.
+      const afterPassword = Boolean(
+        passwordInput && !(input.compareDocumentPosition(passwordInput) & Node.DOCUMENT_POSITION_FOLLOWING),
+      );
       let score = 0;
       if (type === 'email') score += 6;
-      if (type === 'tel') score -= 2;
+      if (inputmode === 'email') score += 3;
       if (/username|email|e-mail/.test(autocomplete)) score += 5;
       if (USERNAME_HINT.test(hint)) score += 4;
       if (passwordInput) {
         if (input.form && input.form === passwordForm) score += 3;
         const distance = inputsInForm.indexOf(passwordInput) - inputsInForm.indexOf(input);
         if (distance > 0 && distance <= 3) score += 4 - distance;
+        if (afterPassword) score -= 2;
       }
       if (score >= 4) candidates.push({ input, score });
     }
@@ -346,8 +372,8 @@
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       if (setter) setter.call(input, '');
       else input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     } catch {
       // Ignore pages that reject writes.
     }

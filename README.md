@@ -165,7 +165,18 @@ registrable domain.
 **Single matching account → silent fill:** zero injected elements. Fills the
 username/password fields on login forms, username-only first steps, and fresh
 TOTP codes in single or 4–10 segmented OTP inputs (single or multi-step, late
-SPA forms, cross-origin iframes). Never overwrites non-empty fields, never
+SPA forms, cross-origin iframes). **Field detection rules:** candidate username
+inputs are visible, editable `input` elements of type `text`, `email`, `tel` or
+`search` (excluding `maxlength=1` OTP boxes); hints are read from
+`autocomplete`, `inputmode`, `name`, `id`, `placeholder`, `aria-label`,
+`aria-labelledby` referenced text, associated `<label>` text, `title`, `data-*`
+and class names. Inputs are scored (email type, username/email autocomplete,
+email inputmode, username/email/login/account/phone/手机/电话 hints, same-form
+and proximity bonuses; fields after the password input get a smaller fallback
+score) and the highest-scoring field is used. Noisy hints/forms (search,
+coupon, newsletter, signup, forgot/reset, etc.) are skipped, OTP-hint-only fields
+are not treated as usernames, and pages with 2+ visible password fields are left
+alone. Never overwrites non-empty fields, never
 submits forms, never logs credentials, and skips signup/search/newsletter/noisy
 forms and pages with two or more visible password fields.
 
@@ -264,8 +275,9 @@ escaped quotes, multi-line fields; malformed quoting blocks import).
 
 - Plaintext vault/export files are intentional; disk/profile security is the
   protection boundary.
-- Autofill is heuristic: no closed Shadow DOM/custom widgets/CAPTCHAs; pages
-  with 2+ visible password fields are skipped. Multiple accounts on a
+- Autofill is heuristic: inputs inside Shadow DOM (open or closed),
+  `contenteditable` fields and exotic custom widgets/CAPTCHAs are not detected;
+  pages with 2+ visible password fields are skipped. Multiple accounts on a
   password-only step without a username field rely on a previously selected
   account (selection persists per frame), since the native datalist needs a
   supported text/email/OTP input. Native datalist popup appearance is controlled
@@ -380,6 +392,10 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   selected accounts, clears selection and hides the bar (keeping scroll at 400);
   select-all selects all visible rows; `取消选择` clears; changing search clears
   selection and resets scroll to top; zero page exceptions.
+- **Autofill heuristic flow — 4 browser checks passed:** username inputs found via
+  `<label for>` text with random ids/no name/placeholder, username placed after the
+  password input in DOM order, phone-number username (`type=tel` + 手机号), and
+  `aria-labelledby` + `inputmode=email`.
 - **Autofill flow — 13 browser checks passed** with local test hosts mapped to
   127.0.0.1: single match fills username/password/TOTP with zero injected
   elements and no submit; multi-match page leaves fields empty with one hidden

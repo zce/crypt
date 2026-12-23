@@ -102,9 +102,13 @@ resulting Vault v3 happens before any commit.
   exact host first, then longest matched scope, then title/id) and returns only
   matched credentials to the content script. TOTP codes are generated on demand
   in the worker via `CRYPT_GET_OTP`.
-- One match: silent, non-destructive fill of username/password/TOTP using the
-  existing form heuristics (visibility, login-like hints, multi-step SPA, frames,
-  single/segmented OTP inputs). Zero injected elements.
+- One match: silent, non-destructive fill of username/password/TOTP using form
+  heuristics (visibility, input types/autocomplete/inputmode/name/id/placeholder/
+  aria-label/aria-labelledby/labels/title/data-*, after-password fallback,
+  phone-number usernames, multi-step SPA, frames, single/segmented OTP inputs).
+  Noisy signup/search/newsletter contexts and pages with 2+ visible password
+  fields are skipped; Shadow DOM and contenteditable are not traversed. Zero
+  injected elements.
 - Multiple matches: no custom UI. One hidden datalist element with options for
   the matching accounts is bound to the username input (or single OTP input) via
   the `list` attribute; Chrome's native suggestion dropdown is the picker.
