@@ -65,6 +65,16 @@ const ICONS: Record<string, IconShape[]> = {
     { tag: 'circle', attrs: { cx: 8, cy: 15, r: 4 } },
     { tag: 'path', attrs: { d: 'm11 12 8-8 2.5 2.5-1.8 1.8 1.5 1.5-2 2-1.5-1.5-2.1 2.1' } },
   ],
+  copy: [
+    { tag: 'rect', attrs: { x: 8, y: 8, width: 12, height: 12, rx: 2 } },
+    { tag: 'path', attrs: { d: 'M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2' } },
+  ],
+  qr: [
+    { tag: 'rect', attrs: { x: 4, y: 4, width: 6, height: 6, rx: 1 } },
+    { tag: 'rect', attrs: { x: 14, y: 4, width: 6, height: 6, rx: 1 } },
+    { tag: 'rect', attrs: { x: 4, y: 14, width: 6, height: 6, rx: 1 } },
+    { tag: 'path', attrs: { d: 'M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z' } },
+  ],
 };
 
 export function icon(name: keyof typeof ICONS | string, size = 16): SVGSVGElement {

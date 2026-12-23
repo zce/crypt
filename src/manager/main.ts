@@ -12,8 +12,11 @@ import {
   createCryptBackup,
   serializeCryptBackup,
   toApplePasswordsCsv,
+  toOtpAuthUri,
 } from '../prototype/export';
+import { generateTotpNow, normalizeTotpConfig } from '../core/totp';
 import { icon } from './icons';
+import { encodeQr, qrDarkPath } from './qr';
 
 type Child = Node | string | number | null | undefined | false;
 
@@ -116,6 +119,7 @@ let exportMenuEl: HTMLElement;
 let modalRootEl: HTMLElement;
 let toastRootEl: HTMLElement;
 let toastTimer: number | undefined;
+let totpTicker: number | undefined;
 
 const state: AppState = {
   vault: { schemaVersion: 3, accounts: [] },
@@ -516,11 +520,15 @@ function buildHostChips(account: Account): HTMLElement {
     wrap.appendChild(h('span', { class: 'muted' }, '无 URL'));
     return wrap;
   }
-  hosts.forEach((host, index) => {
+  const visible = hosts.length > 2 ? hosts.slice(0, 2) : hosts;
+  visible.forEach((host, index) => {
     wrap.appendChild(
       h('span', { class: 'host-chip' + (index === 0 ? ' primary' : '') }, host),
     );
   });
+  if (hosts.length > 2) {
+    wrap.appendChild(h('span', { class: 'host-chip host-chip-more', title: hosts.slice(2).join('\n') }, '+' + (hosts.length - 2)));
+  }
   return wrap;
 }
 
@@ -549,11 +557,17 @@ function buildAccountRow(account: Account): HTMLElement {
     { class: 'row-title-line' },
     h('span', { class: 'row-title', title: account.title }, account.title),
   );
-  const primaryTag = h('div', { class: 'row-tags' });
   if (account.tags && account.tags.length > 0) {
-    for (const tag of account.tags) primaryTag.appendChild(h('span', { class: 'pill pill-tag' }, '#' + tag));
+    const tagWrap = h('span', { class: 'row-tags' });
+    for (const tag of account.tags.slice(0, 2)) tagWrap.appendChild(h('span', { class: 'pill pill-tag' }, '#' + tag));
+    if (account.tags.length > 2) {
+      tagWrap.appendChild(
+        h('span', { class: 'pill pill-tag', title: account.tags.slice(2).join(', ') }, '+' + (account.tags.length - 2)),
+      );
+    }
+    titleLine.appendChild(tagWrap);
   }
-  const primary = h('div', { class: 'row-primary' }, titleLine, primaryTag);
+  const primary = h('div', { class: 'row-primary' }, titleLine);
 
   const usernameCell = h(
     'div',
@@ -573,7 +587,7 @@ function buildAccountRow(account: Account): HTMLElement {
     'button',
     {
       type: 'button',
-      class: 'btn btn-ghost btn-sm row-edit',
+      class: 'icon-button row-edit',
       title: '编辑账号',
       'aria-label': '编辑 ' + account.title,
       onclick: (event: Event) => {
@@ -582,7 +596,6 @@ function buildAccountRow(account: Account): HTMLElement {
       },
     },
     icon('edit', 14),
-    '编辑',
   );
   const side = h(
     'div',
@@ -687,6 +700,7 @@ function markEditorDirty(): void {
 }
 
 function renderEditor(): void {
+  stopTotpTicker();
   clear(editorRegionEl);
   appShell.classList.toggle('editing', Boolean(state.editor));
   const editor = state.editor;
@@ -978,6 +992,60 @@ function renderEditor(): void {
         markEditorDirty();
       },
     });
+    const liveBox = h(
+      'div',
+      { class: 'totp-live', id: 'totp-live' },
+      h(
+        'div',
+        { class: 'totp-live-main' },
+        h('span', { class: 'totp-code', id: 'totp-code' }, '······'),
+        h(
+          'div',
+          { class: 'totp-meta' },
+          h('span', { class: 'totp-progress' }, h('span', { class: 'totp-progress-fill', id: 'totp-progress-fill' })),
+          h('span', { class: 'totp-seconds', id: 'totp-seconds' }, '--'),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'totp-live-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm totp-copy',
+            title: '复制当前验证码',
+            onclick: () => {
+              try {
+                void copyTotpCode(draftTotpConfig(draft));
+              } catch {
+                showToast('TOTP 配置不完整', 'error');
+              }
+            },
+          },
+          icon('copy', 12),
+          '复制',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm totp-qr-btn',
+            title: '显示用于手机扫码的二维码',
+            onclick: () => {
+              try {
+                openTotpQrDialog(draftTotpConfig(draft), draft);
+              } catch {
+                showToast('TOTP 配置不完整', 'error');
+              }
+            },
+          },
+          icon('qr', 12),
+          '二维码',
+        ),
+      ),
+    );
+    totpSection.appendChild(liveBox);
     totpSection.appendChild(h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Secret'), secretInput));
     totpSection.appendChild(
       h(
@@ -1079,6 +1147,194 @@ function renderEditor(): void {
   });
   editorRegionEl.appendChild(form);
   updateDerivedPreview();
+  if (draft.totpEnabled) startTotpTicker();
+}
+
+function draftTotpConfig(draft: AccountDraft): TotpSecret {
+  const normalized = normalizeTotpConfig({
+    secret: draft.totpSecret.trim(),
+    algorithm: draft.totpAlgorithm,
+    digits: draft.totpDigits,
+    period: Number(draft.totpPeriod),
+  });
+  const issuer = draft.totpIssuer.trim();
+  const accountLabel = draft.totpAccount.trim();
+  return {
+    secret: normalized.secret,
+    algorithm: normalized.algorithm,
+    digits: normalized.digits,
+    period: normalized.period,
+    ...(issuer ? { issuer } : {}),
+    ...(accountLabel ? { account: accountLabel } : {}),
+  };
+}
+
+function formatTotpCode(code: string): string {
+  const split = Math.ceil(code.length / 2);
+  return code.slice(0, split) + ' ' + code.slice(split);
+}
+
+function stopTotpTicker(): void {
+  if (totpTicker !== undefined) {
+    window.clearInterval(totpTicker);
+    totpTicker = undefined;
+  }
+}
+
+async function copyTotpCode(totp: TotpSecret): Promise<void> {
+  try {
+    const snapshot = await generateTotpNow(totp);
+    if (!navigator.clipboard?.writeText) throw new Error('剪贴板不可用');
+    await navigator.clipboard.writeText(snapshot.code);
+    showToast('已复制当前验证码', 'success');
+  } catch (error) {
+    showToast('复制失败：' + (error instanceof Error ? error.message : '剪贴板不可用'), 'error');
+  }
+}
+
+function openTotpQrDialog(totp: TotpSecret, draft: AccountDraft): void {
+  const fallback = draft.username.trim() || draft.title.trim();
+  let matrix;
+  try {
+    matrix = encodeQr(toOtpAuthUri(totp, fallback));
+  } catch (error) {
+    showToast('无法生成二维码：' + (error instanceof Error ? error.message : '数据过长'), 'error');
+    return;
+  }
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const backdrop = h('div', { class: 'modal-backdrop' });
+  const close = (): void => {
+    document.removeEventListener('keydown', onKeyDown, true);
+    backdrop.remove();
+    if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  };
+  document.addEventListener('keydown', onKeyDown, true);
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const border = 4;
+  const extent = matrix.size + border * 2;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + extent + ' ' + extent);
+  svg.setAttribute('class', 'qr-svg');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'TOTP 设置二维码');
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.dataset.version = String(matrix.version);
+  svg.dataset.modules = String(matrix.size);
+  const background = document.createElementNS(SVG_NS, 'rect');
+  background.setAttribute('width', String(extent));
+  background.setAttribute('height', String(extent));
+  background.setAttribute('fill', '#ffffff');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', qrDarkPath(matrix));
+  path.setAttribute('transform', 'translate(' + border + ' ' + border + ')');
+  path.setAttribute('fill', '#000000');
+  svg.appendChild(background);
+  svg.appendChild(path);
+
+  const identity = [draft.title.trim() || '未命名账号', draft.username.trim()].filter(Boolean).join(' · ');
+  const modal = h(
+    'div',
+    { class: 'modal qr-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'TOTP 二维码' },
+    h(
+      'div',
+      { class: 'qr-modal-head' },
+      h('h2', { class: 'modal-title' }, 'TOTP 二维码'),
+      h(
+        'button',
+        { type: 'button', class: 'icon-button', 'aria-label': '关闭二维码', title: '关闭', onclick: close },
+        icon('close', 16),
+      ),
+    ),
+    h('p', { class: 'qr-identity' }, identity),
+    h('div', { class: 'qr-sheet' }, svg),
+    h('p', { class: 'qr-hint' }, '用手机验证器扫描此二维码，即可添加该 TOTP。'),
+    h('p', { class: 'qr-warning' }, '二维码包含 TOTP secret，请勿分享、截图外传或在公用屏幕上展示。'),
+    h(
+      'div',
+      { class: 'modal-actions qr-actions' },
+      h('button', { type: 'button', class: 'btn btn-secondary', onclick: close }, '关闭'),
+    ),
+  );
+  backdrop.appendChild(modal);
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop) close();
+  });
+  modalRootEl.appendChild(backdrop);
+  modal.querySelector<HTMLButtonElement>('.qr-actions .btn')?.focus();
+}
+
+function startTotpTicker(): void {
+  stopTotpTicker();
+  const codeEl = document.getElementById('totp-code');
+  const secondsEl = document.getElementById('totp-seconds');
+  const fillEl = document.getElementById('totp-progress-fill');
+  const liveEl = document.getElementById('totp-live');
+  const copyButton = document.querySelector<HTMLButtonElement>('.totp-copy');
+  const qrButton = document.querySelector<HTMLButtonElement>('.totp-qr-btn');
+  if (!codeEl || !secondsEl || !fillEl || !liveEl || !copyButton || !qrButton) return;
+  let lastKey = '';
+  let lastCounter = -1;
+
+  const markInvalid = (): void => {
+    lastKey = '';
+    lastCounter = -1;
+    codeEl.textContent = '等待有效的 TOTP 配置';
+    secondsEl.textContent = '--';
+    fillEl.style.width = '0%';
+    liveEl.classList.add('invalid');
+    liveEl.classList.remove('low');
+    copyButton.disabled = true;
+    qrButton.disabled = true;
+  };
+
+  const tick = async (): Promise<void> => {
+    const editor = state.editor;
+    if (!editor || document.getElementById('totp-code') !== codeEl) return;
+    let config: TotpSecret;
+    try {
+      config = draftTotpConfig(editor.draft);
+    } catch {
+      markInvalid();
+      return;
+    }
+    if (liveEl.classList.contains('invalid')) {
+      liveEl.classList.remove('invalid');
+      copyButton.disabled = false;
+      qrButton.disabled = false;
+    }
+    const nowMs = Date.now();
+    const epochSeconds = Math.floor(nowMs / 1000);
+    const counter = Math.floor(epochSeconds / config.period);
+    const key = JSON.stringify(config);
+    if (key !== lastKey || counter !== lastCounter) {
+      try {
+        const snapshot = await generateTotpNow(config, nowMs);
+        if (document.getElementById('totp-code') !== codeEl) return;
+        lastKey = key;
+        lastCounter = snapshot.counter;
+        codeEl.textContent = formatTotpCode(snapshot.code);
+      } catch {
+        markInvalid();
+        return;
+      }
+    }
+    const elapsed = ((epochSeconds % config.period) + config.period) % config.period;
+    const remaining = config.period - elapsed;
+    secondsEl.textContent = remaining + 's';
+    fillEl.style.width = ((remaining / config.period) * 100).toFixed(1) + '%';
+    liveEl.classList.toggle('low', remaining <= 5);
+  };
+
+  void tick();
+  totpTicker = window.setInterval(() => void tick(), 500);
 }
 
 function applyEditorShell(): void {

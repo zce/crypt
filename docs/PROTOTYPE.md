@@ -11,7 +11,7 @@ Files:
 - `fixtures/vault.example.json` — synthetic vault with 10 accounts covering the user stories.
 - `prototype.html` + `src/prototype/` — storage prototype page (grouped/raw view + JSON).
 - `src/prototype/export.ts` — Apple Passwords CSV export and versioned lossless Crypt JSON backup (`tests/prototype-export.test.ts`).
-- `manager.html` + `src/manager/` — standalone management panel prototype over schema v3 (list, search, edit/create/delete, export).
+- `manager.html` + `src/manager/` — standalone management panel prototype over schema v3 (compact list, search, edit/create/delete, live TOTP/copy/QR, export; offline QR encoder in `qr.ts`).
 - `tests/storage-schema.test.ts` — JSON Schema/Ajv agreement, validation, derived scope, grouping.
 
 ---
@@ -286,17 +286,21 @@ npm run manager
 # or chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/manager.html after npm run build
 ```
 
-Layout (adaptive, no fixed max-width):
+Layout (adaptive, no fixed max-width, tuned for vaults of 300-500 accounts):
 
+- **Density**: 224 px sidebar with 27 px nav rows, 368 px inline editor, ~36 px
+  single-line account rows (12.5 px titles, inline tags, 10 px host chips,
+  icon-only hover-revealed edit action), 28-30 px header controls and inputs.
+  Tags beyond two and hosts beyond two collapse to `+N` with a tooltip.
 - **Sidebar**: brand, `所有账号` with total count, derived site groups (first-URL
   registrable domain, `无站点` last) with counts, tag list with counts, prototype
   note and `重置示例数据`.
 - **Main column**: header with current scope title/counts, `导入` (placeholder
   explaining import will be redesigned on v3), `导出` menu and `新增账号`; search
   across title/username/URLs/hosts/notes/tags (never passwords); grouped account
-  rows showing title, tags, username, derived host chips (primary marked) and
-  TOTP/edit affordances.
-- **Editor drawer**: opens inline as a 392 px right column on wide screens
+  rows showing title, inline tags, username, derived host chips (primary marked),
+  a small TOTP badge and the edit icon.
+- **Editor drawer**: opens inline as a 368 px right column on wide screens
   (> 1180 px) and as a right-side overlay with backdrop below that. Handles both
   create and edit: title, username, password (masked by default with reveal
   toggle), ordered `urls[]` with add/remove, live derived site/host preview,
@@ -306,6 +310,17 @@ Layout (adaptive, no fixed max-width):
   delete asks for confirmation. Wide-screen layout is three columns only while
   editing; below 860 px the sidebar collapses to an off-canvas drawer and menu
   button, and rows stack with labeled cells below 760 px.
+- **TOTP in the panel**: the compact list keeps only a small `TOTP` badge so
+  hundreds of rows stay quiet and nothing secret is rendered across the list.
+  The editor shows a live current code for valid draft TOTP settings, with
+  half-period digit grouping, remaining seconds and progress bar (red in the last
+  5 s), a `复制` action, and a `二维码` dialog. Editing fields updates the preview
+  live; incomplete/invalid configuration disables the actions and shows a
+  waiting state. The QR dialog renders `otpauth://totp/...` locally as an inline
+  SVG via the dependency-free encoder in `src/manager/qr.ts` (byte mode, EC
+  level M, versions 1-40, mask selection); it shows the account identity, scan
+  hint and a warning that the QR contains the TOTP secret. Escape, backdrop click
+  or `关闭` dismisses only the dialog, leaving the draft intact.
 - **Export menu**: working downloads for Apple Passwords CSV (`Title, URL,
   Username, Password, Notes, OTPAUTH`; RFC 4180 quoted; CRLF; extra URLs appended
   to Notes under `Other URLs:`; tags omitted with the JSON backup as the lossless
@@ -316,11 +331,17 @@ Layout (adaptive, no fixed max-width):
   `crypt.manager.prototype.vault.v3`, seeded from `fixtures/vault.example.json`
   and reset on demand. It never reads or writes the production IndexedDB vault.
 
-Verified in Helium 0.23.4.1 at 1440/800/480 px (48 browser checks): load/filter/
-search, edit/save/reload/delete/create validation, discard confirmation, export
-CSV/JSON contents and filename patterns, reset, responsive drawers/overlay,
-zero page errors and zero external requests. Export formats are covered by 8
-unit tests in `tests/prototype-export.test.ts`.
+Verified in Helium 0.23.4.1 at 1440/800/480 px (57 browser checks): compact
+density and icon-only edit action, load/filter/search, edit/save/reload/delete/
+create validation, discard confirmation, TOTP invalid state, live code matching
+an independent Node HMAC-SHA1 computation with countdown/progress, copy, QR
+modal SVG/identity/warning and Escape/close behavior, export CSV/JSON contents
+and filename patterns, reset, responsive drawers/overlay, zero page errors and
+zero external requests. Export formats are covered by 8 unit tests in
+`tests/prototype-export.test.ts`; the QR encoder is covered by 10 unit tests in
+`tests/manager-qr.test.ts` decoding rendered matrices (including versions 7+,
+UTF-8, capacity limit and an otpauth URI round-trip) with the test-only `jsqr`
+dev dependency.
 
 Not included yet (next round): real CSV import into v3 accounts, persistence in
 IndexedDB, wiring into `background.ts`/`content.js`, and FillPolicy.
