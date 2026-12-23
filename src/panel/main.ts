@@ -112,6 +112,7 @@ let searchClearEl: HTMLButtonElement;
 let resultCountEl: HTMLElement;
 let accountListEl: HTMLElement;
 let listScrollEl: HTMLElement;
+let sidebarNavEl: HTMLElement | null = null;
 let selectAllWrapEl: HTMLElement;
 let selectAllCheckboxEl: HTMLInputElement;
 let bulkBarEl: HTMLElement;
@@ -127,6 +128,7 @@ let totpTicker: number | undefined;
 
 const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
 const SCROLL_STORAGE_KEY = 'crypt.panel.scrollTop';
+const SIDEBAR_SCROLL_STORAGE_KEY = 'crypt.panel.sidebarScrollTop';
 let saveInFlight = false;
 let visibleAccountIds: string[] = [];
 const selectedAccountIds = new Set<string>();
@@ -397,6 +399,7 @@ function updateHeader(): void {
 }
 
 function renderSidebar(): void {
+  const previousScroll = sidebarNavEl?.scrollTop ?? 0;
   clear(sidebarEl);
   const accounts = state.vault.accounts;
   const groups = groupAccountsBySite(accounts);
@@ -469,6 +472,15 @@ function renderSidebar(): void {
     );
   }
   sidebarEl.appendChild(nav);
+  sidebarNavEl = nav;
+  nav.addEventListener('scroll', () => {
+    try {
+      window.sessionStorage.setItem(SIDEBAR_SCROLL_STORAGE_KEY, String(nav.scrollTop));
+    } catch {
+      // sessionStorage unavailable: sidebar scroll persistence is optional.
+    }
+  });
+  nav.scrollTop = previousScroll;
 
   sidebarEl.appendChild(
     h(
@@ -2470,6 +2482,8 @@ async function init(): Promise<void> {
   try {
     const savedScroll = Number(window.sessionStorage.getItem(SCROLL_STORAGE_KEY));
     if (Number.isFinite(savedScroll) && savedScroll > 0) listScrollEl.scrollTop = savedScroll;
+    const savedSidebarScroll = Number(window.sessionStorage.getItem(SIDEBAR_SCROLL_STORAGE_KEY));
+    if (Number.isFinite(savedSidebarScroll) && savedSidebarScroll > 0 && sidebarNavEl) sidebarNavEl.scrollTop = savedSidebarScroll;
   } catch {
     // Ignore unavailable sessionStorage.
   }
