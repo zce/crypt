@@ -553,11 +553,26 @@ function buildAccountRow(account: Account): HTMLElement {
     },
     icon('edit', 14),
   );
+  const deleteButton = h(
+    'button',
+    {
+      type: 'button',
+      class: 'icon-button row-delete',
+      title: '删除账号',
+      'aria-label': '删除 ' + account.title,
+      onclick: (event: Event) => {
+        event.stopPropagation();
+        void deleteAccountById(account.id);
+      },
+    },
+    icon('trash', 14),
+  );
   const side = h(
     'div',
     { class: 'row-side' },
     account.totp ? h('span', { class: 'pill pill-totp', title: '包含 TOTP 验证码配置' }, 'TOTP') : null,
     editButton,
+    deleteButton,
   );
 
   row.appendChild(primary);
@@ -1760,10 +1775,9 @@ async function saveEditor(): Promise<void> {
   showToast(wasCreate ? '已创建账号“' + candidate.title.trim() + '”' : '已保存修改', 'success');
 }
 
-async function deleteCurrentAccount(): Promise<void> {
-  const editor = state.editor;
-  if (!editor || editor.mode !== 'edit' || !editor.accountId) return;
-  const account = state.vault.accounts.find((entry) => entry.id === editor.accountId);
+async function deleteAccountById(accountId: string): Promise<void> {
+  if (saveInFlight) return;
+  const account = state.vault.accounts.find((entry) => entry.id === accountId);
   if (!account) return;
   const confirmed = await openDialog({
     title: '删除这个账号？',
@@ -1787,12 +1801,18 @@ async function deleteCurrentAccount(): Promise<void> {
     return;
   }
   state.vault = nextVault;
-  closeEditorNow();
+  if (state.editor && state.editor.accountId === account.id) closeEditorNow();
   normalizeFilter();
   renderSidebar();
   updateHeader();
   renderList();
   showToast('已删除“' + account.title + '”', 'success');
+}
+
+async function deleteCurrentAccount(): Promise<void> {
+  const editor = state.editor;
+  if (!editor || editor.mode !== 'edit' || !editor.accountId) return;
+  await deleteAccountById(editor.accountId);
 }
 
 const EXPORT_DESCRIPTIONS: Record<ProviderId, string> = {

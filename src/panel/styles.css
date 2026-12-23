@@ -432,7 +432,7 @@ button:disabled { cursor: not-allowed; }
 
 .account-row {
   display: grid;
-  grid-template-columns: minmax(150px, 1.15fr) minmax(120px, 0.85fr) minmax(170px, 1.15fr) 64px;
+  grid-template-columns: minmax(150px, 1.15fr) minmax(120px, 0.85fr) minmax(170px, 1.15fr) 90px;
   gap: 10px;
   align-items: center;
   min-height: 34px;
@@ -493,10 +493,12 @@ button:disabled { cursor: not-allowed; }
 .host-chips .muted { font-size: 11px; }
 
 .row-side { display: flex; align-items: center; justify-content: flex-end; gap: 3px; }
-.row-edit { width: 24px; height: 24px; opacity: 0.5; }
+.row-edit, .row-delete { width: 24px; height: 24px; opacity: 0.5; }
 .row-edit:hover { opacity: 1; }
-.account-row:hover .row-edit, .account-row:focus-visible .row-edit { opacity: 1; }
-.row-edit .icon { width: 13px; height: 13px; }
+.row-delete:hover:not(:disabled) { opacity: 1; background: var(--danger-soft); color: var(--danger); }
+.account-row:hover .row-edit, .account-row:focus-visible .row-edit,
+.account-row:hover .row-delete, .account-row:focus-visible .row-delete { opacity: 1; }
+.row-edit .icon, .row-delete .icon { width: 13px; height: 13px; }
 
 .empty-state {
   display: flex;
@@ -879,7 +881,7 @@ button:disabled { cursor: not-allowed; }
   .cell-label { display: inline; flex: 0 0 auto; min-width: 38px; color: var(--text-3); font-size: 10px; font-weight: 650; }
   .cell-value { min-width: 0; }
   .row-hosts .host-chips { flex-wrap: wrap; }
-  .row-edit { opacity: 0.85; }
+  .row-edit, .row-delete { opacity: 0.85; }
 }
 
 @media (max-width: 520px) {

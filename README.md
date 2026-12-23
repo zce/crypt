@@ -111,7 +111,9 @@ is committed.
   (masked by default with reveal toggle), ordered URLs with live derived
   site/host preview, optional TOTP (secret, algorithm, digits, period, issuer,
   account label), comma-separated tags, notes. Unsaved edits prompt before
-  discarding. Saves go directly to IndexedDB; errors are shown inline.
+  discarding. Saves go directly to IndexedDB; errors are shown inline. Each list
+  row also has direct edit and delete icon buttons; the row delete button opens
+  the confirmation dialog immediately without opening the editor.
 - **TOTP helpers:** the editor previews the current code from valid draft TOTP
   settings with a countdown/progress bar and a copy button. `二维码` renders
   `otpauth://totp/...` as a local SVG QR in a dialog (secret warning included).
@@ -338,15 +340,17 @@ Fixtures are synthetic with no real credentials; never commit real exports.
 Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
 45**:
 
-- **Production panel flow — 30 browser checks passed:** empty production state
+- **Production panel flow — 35 browser checks passed:** empty production state
   (no prototype reset), Apple CSV import preview → 5 accounts persisted as v3 in
   IndexedDB and grouped by derived site, reload persistence, edit (tag/note/second
   URL/password reveal) saved to IndexedDB, Chrome CSV merge (3 updated; TOTP,
   tags and extra URLs preserved), exports for Crypt JSON/Apple CSV/Chrome CSV
   (filenames, content, lossy notes), modified Crypt backup import (1 added, 5
   unchanged, id/tags preserved), no-op re-import blocked, unknown CSV/manual
-  provider errors, legacy v1 IndexedDB payload migrated to v3, zero page errors
-  and zero external requests.
+  provider errors, legacy v1 IndexedDB payload migrated to v3, row-level delete
+  buttons open the confirmation dialog directly (cancel keeps data; confirm
+  removes account/UI without opening the editor), editor delete still works, zero
+  page errors and zero external requests.
 - **Autofill flow — 13 browser checks passed** with local test hosts mapped to
   127.0.0.1: single match fills username/password/TOTP with zero injected
   elements and no submit; multi-match page leaves fields empty with one hidden
