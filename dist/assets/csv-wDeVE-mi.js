@@ -1,0 +1,11 @@
+function e(e){let t=e.charCodeAt(0)===65279?e.slice(1):e,n=[],r=[],i=t.length,a=0,o=1,s=()=>{t[a]===`\r`&&t[a+1]===`
+`?a+=2:a+=1,o+=1};for(;a<i;){let e=a;for(;e<i&&(t[e]===` `||t[e]===`	`);)e+=1;if(e>=i)break;if(t[e]===`\r`||t[e]===`
+`){a=e,s();continue}let c=o,l=[],u=``,d=!1;for(;!d;){let e=!1;if(a<i&&t[a]===`"`){e=!0,a+=1;let n=!1;for(;a<i;){let e=t[a];if(e===`"`){if(t[a+1]===`"`)u+=`"`,a+=2;else{a+=1,n=!0;break}}else e===`\r`?(t[a+1]===`
+`?a+=2:a+=1,u+=`
+`,o+=1):e===`
+`?(u+=`
+`,a+=1,o+=1):(u+=e,a+=1)}if(!n)r.push({code:`unterminated_quote`,message:`引号未闭合（缺少结束引号）`,line:c});else if(a<i&&t[a]!==`,`&&t[a]!==`\r`&&t[a]!==`
+`)for(r.push({code:`unexpected_char_after_quote`,message:`引号字段结束后存在多余字符`,line:c});a<i&&t[a]!==`,`&&t[a]!==`\r`&&t[a]!==`
+`;)u+=t[a],a+=1}else for(;a<i;){let n=t[a];if(n===`,`||n===`\r`||n===`
+`)break;!e&&n===`"`&&r.push({code:`unexpected_quote`,message:`未加引号的字段中出现引号`,line:c}),u+=n,a+=1}l.push(u),u=``,a>=i?d=!0:t[a]===`,`?(a+=1)>=i&&(l.push(``),d=!0):(t[a]===`\r`||t[a]===`
+`)&&(s(),d=!0)}n.push({line:c,cells:l})}return{records:n,errors:r}}function t(t){let n=e(t),r=[...n.errors],i=[];if(n.records.length===0)return r.push({code:`empty_csv`,message:`CSV 文件为空`,line:1}),{headers:[],rawHeaders:[],records:[],rowCount:0,sampleRows:[],errors:r,warnings:i};let a=n.records[0],o=a.cells.map(e=>e.trim()),s=new Set,c=[],l=new Map;if(o.forEach((e,t)=>{let n=e.toLowerCase();n?s.has(n)?i.push({code:`duplicate_header`,message:`列名 "${e}" 重复，仅使用第一列`,line:a.line}):(s.add(n),c.push(n),l.set(t,n)):i.push({code:`empty_header`,message:`第 ${t+1} 列的列名为空，已忽略该列`,line:a.line})}),c.length===0)return r.push({code:`missing_header`,message:`未找到有效表头`,line:a.line}),{headers:[],rawHeaders:o,records:[],rowCount:0,sampleRows:[],errors:r,warnings:i};let u=n.records.slice(1).filter(e=>!e.cells.every(e=>e.trim()===``)),d=[];return u.forEach((e,t)=>{let n=t+1;e.cells.length>o.length&&i.push({code:`extra_cells`,message:`数据第 ${n} 行多出 ${e.cells.length-o.length} 个单元格，已忽略`,line:e.line});let r=Object.create(null),a=[];for(let t=0;t<o.length;t+=1){let n=l.get(t),i=e.cells[t]??``;a.push(i),n&&(r[n]=i)}d.push({row:n,line:e.line,cells:a,values:r})}),{headers:c,rawHeaders:o,records:d,rowCount:d.length,sampleRows:u.slice(0,5).map(e=>e.cells),errors:r,warnings:i}}function n(e){return/[",\r\n]/.test(e)?`"`+e.replaceAll(`"`,`""`)+`"`:e}export{t as n,n as t};

@@ -1,0 +1,1442 @@
+import exampleVaultJson from '../../fixtures/vault.example.json';
+import {
+  accountHosts,
+  groupAccountsBySite,
+  primarySiteKey,
+  SchemaError,
+  UNGROUPED_LABEL,
+  validateVault,
+} from '../prototype/schema';
+import type { Account, TotpSecret, Vault } from '../prototype/schema';
+import {
+  createCryptBackup,
+  serializeCryptBackup,
+  toApplePasswordsCsv,
+} from '../prototype/export';
+import { icon } from './icons';
+
+type Child = Node | string | number | null | undefined | false;
+
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Record<string, unknown> = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'class') element.className = String(value);
+    else if (key === 'dataset' && typeof value === 'object') Object.assign(element.dataset, value as Record<string, string>);
+    else if (key === 'value') (element as unknown as { value: string }).value = String(value);
+    else if (key === 'checked' || key === 'disabled' || key === 'selected' || key === 'readOnly' || key === 'autofocus') {
+      (element as unknown as Record<string, unknown>)[key] = Boolean(value);
+    } else if (key.startsWith('on') && typeof value === 'function') {
+      element.addEventListener(key.slice(2).toLowerCase(), value as EventListener);
+    } else if (value === true) element.setAttribute(key, '');
+    else element.setAttribute(key, String(value));
+  }
+  append(element, children);
+  return element;
+}
+
+function append(parent: Node, children: Child[]): void {
+  for (const child of children) {
+    if (child === null || child === undefined || child === false) continue;
+    if (child instanceof Node) parent.appendChild(child);
+    else parent.appendChild(document.createTextNode(String(child)));
+  }
+}
+
+function clear(element: Element): void {
+  while (element.firstChild) element.removeChild(element.firstChild);
+}
+
+const STORAGE_KEY = 'crypt.manager.prototype.vault.v3';
+
+type Filter = { type: 'all' } | { type: 'site'; domain: string | null } | { type: 'tag'; tag: string };
+
+type TotpAlgorithm = TotpSecret['algorithm'];
+type TotpDigits = TotpSecret['digits'];
+
+interface AccountDraft {
+  title: string;
+  username: string;
+  password: string;
+  urls: string[];
+  notes: string;
+  tagsText: string;
+  totpEnabled: boolean;
+  totpSecret: string;
+  totpAlgorithm: TotpAlgorithm;
+  totpDigits: TotpDigits;
+  totpPeriod: string;
+  totpIssuer: string;
+  totpAccount: string;
+}
+
+interface EditorState {
+  mode: 'create' | 'edit';
+  accountId: string | null;
+  draft: AccountDraft;
+  dirty: boolean;
+  error: string | null;
+  showPassword: boolean;
+}
+
+interface AppState {
+  vault: Vault;
+  filter: Filter;
+  query: string;
+  editor: EditorState | null;
+  sidebarOpen: boolean;
+  exportMenuOpen: boolean;
+}
+
+interface DialogOptions {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  cancelLabel?: string | null;
+  danger?: boolean;
+}
+
+let root: HTMLElement;
+let appShell: HTMLElement;
+let sidebarEl: HTMLElement;
+let menuButtonEl: HTMLButtonElement;
+let titleEl: HTMLElement;
+let subtitleEl: HTMLElement;
+let searchInputEl: HTMLInputElement;
+let searchClearEl: HTMLButtonElement;
+let resultCountEl: HTMLElement;
+let accountListEl: HTMLElement;
+let editorRegionEl: HTMLElement;
+let exportWrapEl: HTMLElement;
+let exportMenuEl: HTMLElement;
+let modalRootEl: HTMLElement;
+let toastRootEl: HTMLElement;
+let toastTimer: number | undefined;
+
+const state: AppState = {
+  vault: { schemaVersion: 3, accounts: [] },
+  filter: { type: 'all' },
+  query: '',
+  editor: null,
+  sidebarOpen: false,
+  exportMenuOpen: false,
+};
+
+function seedVault(): Vault {
+  return validateVault(exampleVaultJson);
+}
+
+function loadInitialVault(): Vault {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      try {
+        return validateVault(JSON.parse(raw));
+      } catch {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+    }
+  } catch {
+    // localStorage unavailable: use in-memory fallback below.
+  }
+  const seed = seedVault();
+  persistVaultValue(seed);
+  return seed;
+}
+
+function persistVaultValue(vault: Vault): boolean {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(vault));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function persistVault(): boolean {
+  return persistVaultValue(state.vault);
+}
+
+function defaultDraft(): AccountDraft {
+  return {
+    title: '',
+    username: '',
+    password: '',
+    urls: [''],
+    notes: '',
+    tagsText: '',
+    totpEnabled: false,
+    totpSecret: '',
+    totpAlgorithm: 'SHA1',
+    totpDigits: 6,
+    totpPeriod: '30',
+    totpIssuer: '',
+    totpAccount: '',
+  };
+}
+
+function draftFromAccount(account: Account): AccountDraft {
+  return {
+    title: account.title,
+    username: account.username,
+    password: account.password,
+    urls: account.urls.length > 0 ? [...account.urls] : [''],
+    notes: account.notes ?? '',
+    tagsText: (account.tags ?? []).join(', '),
+    totpEnabled: Boolean(account.totp),
+    totpSecret: account.totp?.secret ?? '',
+    totpAlgorithm: account.totp?.algorithm ?? 'SHA1',
+    totpDigits: account.totp?.digits ?? 6,
+    totpPeriod: String(account.totp?.period ?? 30),
+    totpIssuer: account.totp?.issuer ?? '',
+    totpAccount: account.totp?.account ?? '',
+  };
+}
+
+function uniqueTags(tags: string[]): string[] {
+  return [...new Set(tags)];
+}
+
+function candidateFromDraft(draft: AccountDraft, id: string): Account {
+  const urls = draft.urls.map((url) => url.trim()).filter(Boolean);
+  const tags = uniqueTags(draft.tagsText.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean));
+  let totp: TotpSecret | undefined;
+  if (draft.totpEnabled) {
+    const issuer = draft.totpIssuer.trim();
+    const accountLabel = draft.totpAccount.trim();
+    totp = {
+      secret: draft.totpSecret.trim(),
+      algorithm: draft.totpAlgorithm,
+      digits: draft.totpDigits,
+      period: Number(draft.totpPeriod),
+      ...(issuer ? { issuer } : {}),
+      ...(accountLabel ? { account: accountLabel } : {}),
+    };
+  }
+  return {
+    id,
+    title: draft.title,
+    username: draft.username,
+    password: draft.password,
+    ...(totp ? { totp } : {}),
+    urls,
+    ...(draft.notes.trim() !== '' ? { notes: draft.notes } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+  };
+}
+
+function friendlySaveError(error: unknown): string {
+  const message = error instanceof SchemaError ? error.message : '保存失败，请检查输入。';
+  if (message.includes('.title')) return '请填写账号标题。';
+  if (message.includes('.urls') && message.includes('duplicate entry')) return 'URL 列表里有重复地址，请合并后再保存。';
+  if (message.includes('.totp')) {
+    const detail = message.split(': ').slice(1).join(': ') || message;
+    return 'TOTP 配置有误：' + detail.replace('secret: expected a non-empty string', 'secret 不能为空');
+  }
+  const detail = message.split(': ').slice(1).join(': ');
+  return '保存失败：' + (detail || message);
+}
+
+function exportStamp(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return (
+    date.getFullYear() +
+    pad(date.getMonth() + 1) +
+    pad(date.getDate()) +
+    '-' +
+    pad(date.getHours()) +
+    pad(date.getMinutes()) +
+    pad(date.getSeconds())
+  );
+}
+
+function downloadFile(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showToast(message: string, kind: 'success' | 'error' = 'success'): void {
+  if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+  clear(toastRootEl);
+  toastRootEl.appendChild(
+    h('div', { class: 'toast toast-' + kind, role: 'status' }, icon(kind === 'success' ? 'check' : 'alert', 15), h('span', {}, message)),
+  );
+  toastTimer = window.setTimeout(() => {
+    clear(toastRootEl);
+    toastTimer = undefined;
+  }, 3600);
+}
+
+function openDialog(options: DialogOptions): Promise<boolean> {
+  return new Promise((resolve) => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const backdrop = h('div', { class: 'modal-backdrop' });
+    const close = (value: boolean): void => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      backdrop.remove();
+      if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+      resolve(value);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    const cancelButton = options.cancelLabel === null
+      ? null
+      : h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => close(false) }, options.cancelLabel ?? '取消');
+    const confirmButton = h(
+      'button',
+      { type: 'button', class: 'btn ' + (options.danger ? 'btn-danger' : 'btn-primary'), onclick: () => close(true) },
+      options.confirmLabel,
+    );
+    const modal = h(
+      'div',
+      { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': options.title },
+      h('div', { class: 'modal-icon ' + (options.danger ? 'danger' : '') }, icon(options.danger ? 'alert' : 'info', 20)),
+      h('h2', { class: 'modal-title' }, options.title),
+      h('p', { class: 'modal-body' }, options.body),
+      h('div', { class: 'modal-actions' }, cancelButton, confirmButton),
+    );
+    backdrop.appendChild(modal);
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) close(false);
+    });
+    modalRootEl.appendChild(backdrop);
+    (cancelButton ?? confirmButton).focus();
+  });
+}
+
+function setSidebarOpen(open: boolean): void {
+  state.sidebarOpen = open;
+  appShell.classList.toggle('sidebar-open', open);
+  menuButtonEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function closeExportMenu(): void {
+  if (!state.exportMenuOpen) return;
+  state.exportMenuOpen = false;
+  exportMenuEl.classList.remove('open');
+  exportWrapEl.querySelector('.btn-export')?.setAttribute('aria-expanded', 'false');
+}
+
+function toggleExportMenu(): void {
+  state.exportMenuOpen = !state.exportMenuOpen;
+  exportMenuEl.classList.toggle('open', state.exportMenuOpen);
+  exportWrapEl.querySelector('.btn-export')?.setAttribute('aria-expanded', state.exportMenuOpen ? 'true' : 'false');
+}
+
+function setFilter(filter: Filter): void {
+  state.filter = filter;
+  setSidebarOpen(false);
+  closeExportMenu();
+  renderSidebar();
+  updateHeader();
+  renderList();
+}
+
+function normalizeFilter(): void {
+  const filter = state.filter;
+  if (filter.type === 'site') {
+    const exists = state.vault.accounts.some((account) => primarySiteKey(account) === filter.domain);
+    if (!exists) state.filter = { type: 'all' };
+  } else if (filter.type === 'tag') {
+    const exists = state.vault.accounts.some((account) => account.tags?.includes(filter.tag));
+    if (!exists) state.filter = { type: 'all' };
+  }
+}
+
+function tagCounts(accounts: Account[]): Array<{ tag: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const account of accounts) {
+    for (const tag of account.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => a.tag.localeCompare(b.tag, 'en'));
+}
+
+function applySearch(scoped: Account[]): Account[] {
+  const tokens = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return scoped;
+  return scoped.filter((account) => {
+    const haystack = [
+      account.title,
+      account.username,
+      account.urls.join(' '),
+      accountHosts(account).join(' '),
+      primarySiteKey(account) ?? '',
+      account.notes ?? '',
+      (account.tags ?? []).join(' '),
+    ]
+      .join('\n')
+      .toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
+}
+
+function getScopedAccounts(): Account[] {
+  const filter = state.filter;
+  if (filter.type === 'site') return state.vault.accounts.filter((account) => primarySiteKey(account) === filter.domain);
+  if (filter.type === 'tag') return state.vault.accounts.filter((account) => account.tags?.includes(filter.tag));
+  return state.vault.accounts;
+}
+
+function updateHeader(): void {
+  const accounts = state.vault.accounts;
+  const scoped = getScopedAccounts();
+  const visible = applySearch(scoped);
+  let title = '所有账号';
+  let subtitle = accounts.length + ' 个账号 · ' + groupAccountsBySite(accounts).length + ' 个分组';
+  if (state.filter.type === 'site') {
+    title = state.filter.domain ?? UNGROUPED_LABEL;
+    subtitle = scoped.length + ' 个账号';
+  } else if (state.filter.type === 'tag') {
+    title = '#' + state.filter.tag;
+    subtitle = '标签 · ' + scoped.length + ' 个账号';
+  }
+  titleEl.textContent = title;
+  subtitleEl.textContent = subtitle;
+  resultCountEl.textContent = state.query.trim() !== '' ? '显示 ' + visible.length + ' / ' + scoped.length + ' 个账号' : scoped.length + ' 个账号';
+  searchClearEl.classList.toggle('hidden', state.query === '');
+}
+
+function renderSidebar(): void {
+  clear(sidebarEl);
+  const accounts = state.vault.accounts;
+  const groups = groupAccountsBySite(accounts);
+  const tags = tagCounts(accounts);
+
+  sidebarEl.appendChild(
+    h(
+      'div',
+      { class: 'sidebar-brand' },
+      h('span', { class: 'brand-mark' }, icon('shield', 21)),
+      h('div', { class: 'brand-text' }, h('div', { class: 'brand-name' }, 'Crypt'), h('div', { class: 'brand-sub' }, '管理面板')),
+    ),
+  );
+
+  const nav = h('nav', { class: 'sidebar-nav', 'aria-label': '保险库导航' });
+  const allItem = h(
+    'button',
+    {
+      type: 'button',
+      class: 'nav-item' + (state.filter.type === 'all' ? ' active' : ''),
+      dataset: { filterType: 'all', filterValue: 'all' },
+      onclick: () => setFilter({ type: 'all' }),
+    },
+    h('span', { class: 'nav-icon' }, icon('key', 16)),
+    h('span', { class: 'nav-label' }, '所有账号'),
+    h('span', { class: 'nav-count' }, String(accounts.length)),
+  );
+  nav.appendChild(allItem);
+
+  nav.appendChild(h('div', { class: 'nav-heading' }, '站点'));
+  if (groups.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, '暂无站点'));
+  for (const group of groups) {
+    const domain = group.domain;
+    const active = state.filter.type === 'site' && state.filter.domain === domain;
+    nav.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'nav-item nav-sub' + (active ? ' active' : ''),
+          dataset: { filterType: 'site', filterValue: domain ?? '__ungrouped__' },
+          title: group.label,
+          onclick: () => setFilter({ type: 'site', domain }),
+        },
+        h('span', { class: 'nav-icon' }, icon('globe', 14)),
+        h('span', { class: 'nav-label' }, group.label),
+        h('span', { class: 'nav-count' }, String(group.accounts.length)),
+      ),
+    );
+  }
+
+  nav.appendChild(h('div', { class: 'nav-heading' }, '标签'));
+  if (tags.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, '暂无标签'));
+  for (const entry of tags) {
+    const active = state.filter.type === 'tag' && state.filter.tag === entry.tag;
+    nav.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'nav-item nav-sub' + (active ? ' active' : ''),
+          dataset: { filterType: 'tag', filterValue: entry.tag },
+          title: '#' + entry.tag,
+          onclick: () => setFilter({ type: 'tag', tag: entry.tag }),
+        },
+        h('span', { class: 'nav-icon' }, icon('tag', 14)),
+        h('span', { class: 'nav-label' }, '#' + entry.tag),
+        h('span', { class: 'nav-count' }, String(entry.count)),
+      ),
+    );
+  }
+  sidebarEl.appendChild(nav);
+
+  sidebarEl.appendChild(
+    h(
+      'div',
+      { class: 'sidebar-footer' },
+      h('p', { class: 'sidebar-note' }, '原型数据保存在此页面的 localStorage 中，不会影响正式保险库。'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ghost btn-sm sidebar-reset',
+          onclick: () => void resetPrototype(),
+        },
+        icon('refresh', 14),
+        '重置示例数据',
+      ),
+    ),
+  );
+}
+
+function buildHostChips(account: Account): HTMLElement {
+  const hosts = accountHosts(account);
+  const wrap = h('div', { class: 'host-chips', title: account.urls.length > 0 ? account.urls.join('\n') : '无 URL' });
+  if (hosts.length === 0) {
+    wrap.appendChild(h('span', { class: 'muted' }, '无 URL'));
+    return wrap;
+  }
+  hosts.forEach((host, index) => {
+    wrap.appendChild(
+      h('span', { class: 'host-chip' + (index === 0 ? ' primary' : '') }, host),
+    );
+  });
+  return wrap;
+}
+
+function buildAccountRow(account: Account): HTMLElement {
+  const row = h('div', {
+    class: 'account-row',
+    role: 'button',
+    tabindex: '0',
+    dataset: { accountId: account.id },
+    'aria-label': '编辑账号 ' + account.title,
+  });
+  const open = (): void => {
+    void openEditorForAccount(account.id);
+  };
+  row.addEventListener('click', open);
+  row.addEventListener('keydown', (event) => {
+    if (event.target !== row) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      open();
+    }
+  });
+
+  const titleLine = h(
+    'div',
+    { class: 'row-title-line' },
+    h('span', { class: 'row-title', title: account.title }, account.title),
+  );
+  const primaryTag = h('div', { class: 'row-tags' });
+  if (account.tags && account.tags.length > 0) {
+    for (const tag of account.tags) primaryTag.appendChild(h('span', { class: 'pill pill-tag' }, '#' + tag));
+  }
+  const primary = h('div', { class: 'row-primary' }, titleLine, primaryTag);
+
+  const usernameCell = h(
+    'div',
+    { class: 'row-cell row-username', title: account.username || '（空）' },
+    h('span', { class: 'cell-label' }, '用户名'),
+    h('span', { class: 'cell-value' + (account.username ? '' : ' muted') }, account.username || '（空）'),
+  );
+
+  const hostsCell = h(
+    'div',
+    { class: 'row-cell row-hosts' },
+    h('span', { class: 'cell-label' }, '站点'),
+    buildHostChips(account),
+  );
+
+  const editButton = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-ghost btn-sm row-edit',
+      title: '编辑账号',
+      'aria-label': '编辑 ' + account.title,
+      onclick: (event: Event) => {
+        event.stopPropagation();
+        open();
+      },
+    },
+    icon('edit', 14),
+    '编辑',
+  );
+  const side = h(
+    'div',
+    { class: 'row-side' },
+    account.totp ? h('span', { class: 'pill pill-totp', title: '包含 TOTP 验证码配置' }, 'TOTP') : null,
+    editButton,
+  );
+
+  row.appendChild(primary);
+  row.appendChild(usernameCell);
+  row.appendChild(hostsCell);
+  row.appendChild(side);
+  return row;
+}
+
+function renderList(): void {
+  clear(accountListEl);
+  const scoped = getScopedAccounts();
+  const visible = applySearch(scoped);
+  const accounts = state.vault.accounts;
+
+  if (visible.length === 0) {
+    let title = '这里还没有账号';
+    let text = '点击右上角“新增账号”开始整理你的登录信息。';
+    let actionLabel = '新增账号';
+    let action: () => void = () => void openNewEditor();
+    if (accounts.length === 0) {
+      title = '保险库为空';
+      text = '当前原型保险库没有任何账号，可以新增一个或重置为示例数据。';
+    } else if (state.query.trim() !== '') {
+      title = '没有匹配的账号';
+      text = '没有找到与“' + state.query.trim() + '”匹配的账号，可尝试更换关键词或清除搜索。';
+      actionLabel = '清除搜索';
+      action = () => {
+        state.query = '';
+        searchInputEl.value = '';
+        updateHeader();
+        renderList();
+        searchInputEl.focus();
+      };
+    } else {
+      actionLabel = '查看所有账号';
+      action = () => setFilter({ type: 'all' });
+    }
+    accountListEl.appendChild(
+      h(
+        'div',
+        { class: 'empty-state' },
+        h('div', { class: 'empty-icon' }, icon(accounts.length === 0 ? 'shield' : 'search', 24)),
+        h('h2', {}, title),
+        h('p', {}, text),
+        h('button', { type: 'button', class: 'btn ' + (state.query.trim() !== '' && accounts.length > 0 ? 'btn-secondary' : 'btn-primary'), onclick: action }, actionLabel),
+      ),
+    );
+    return;
+  }
+
+  for (const group of groupAccountsBySite(visible)) {
+    const section = h('section', { class: 'site-section', dataset: { site: group.domain ?? '__ungrouped__' } });
+    if (state.filter.type !== 'site') {
+      section.appendChild(
+        h(
+          'div',
+          { class: 'site-section-head' },
+          h('div', { class: 'site-section-title' }, h('span', { class: 'site-domain' }, group.label)),
+          h('span', { class: 'site-count' }, group.accounts.length + ' 个账号'),
+        ),
+      );
+    }
+    const rows = h('div', { class: 'account-rows' });
+    for (const account of group.accounts) rows.appendChild(buildAccountRow(account));
+    section.appendChild(rows);
+    accountListEl.appendChild(section);
+  }
+}
+
+function updateDerivedPreview(): void {
+  const editor = state.editor;
+  const siteEl = document.getElementById('derived-site');
+  const hostsEl = document.getElementById('derived-hosts');
+  if (!editor || !siteEl || !hostsEl) return;
+  const urls = editor.draft.urls.map((url) => url.trim()).filter(Boolean);
+  const key = primarySiteKey({ urls });
+  siteEl.textContent = key ?? UNGROUPED_LABEL;
+  siteEl.classList.toggle('muted', key === null);
+  clear(hostsEl);
+  const hosts = accountHosts({ urls });
+  if (hosts.length === 0) {
+    hostsEl.appendChild(h('span', { class: 'muted' }, urls.length > 0 ? 'URL 无法解析出有效主机' : '无（不参与网站匹配）'));
+    return;
+  }
+  hosts.forEach((host, index) => {
+    hostsEl.appendChild(h('span', { class: 'host-chip' + (index === 0 ? ' primary' : '') }, host));
+  });
+}
+
+function markEditorDirty(): void {
+  if (!state.editor) return;
+  state.editor.dirty = true;
+  const badge = document.getElementById('editor-dirty-badge');
+  if (badge) badge.classList.remove('hidden');
+}
+
+function renderEditor(): void {
+  clear(editorRegionEl);
+  appShell.classList.toggle('editing', Boolean(state.editor));
+  const editor = state.editor;
+  if (!editor) return;
+  const draft = editor.draft;
+  const isCreate = editor.mode === 'create';
+
+  const heading = h('h2', { id: 'editor-heading' }, isCreate ? '新建账号' : draft.title.trim() || '未命名账号');
+  editorRegionEl.appendChild(
+    h(
+      'div',
+      { class: 'editor-head' },
+      h(
+        'div',
+        { class: 'editor-title-wrap' },
+        h(
+          'div',
+          { class: 'eyebrow' },
+          isCreate ? '新增账号' : '编辑账号',
+          h('span', { class: 'dirty-pill' + (editor.dirty ? '' : ' hidden'), id: 'editor-dirty-badge' }, '未保存'),
+        ),
+        heading,
+      ),
+      h(
+        'button',
+        { type: 'button', class: 'icon-button', 'aria-label': '关闭编辑面板', title: '关闭', onclick: () => void attemptCloseEditor() },
+        icon('close', 18),
+      ),
+    ),
+  );
+
+  const form = h('form', { class: 'editor-form', novalidate: true });
+  if (editor.error) {
+    form.appendChild(
+      h('div', { class: 'editor-error', role: 'alert' }, icon('alert', 16), h('span', {}, editor.error)),
+    );
+  }
+
+  // Basic info
+  const titleInput = h('input', {
+    class: 'input',
+    id: 'field-title',
+    type: 'text',
+    value: draft.title,
+    placeholder: '例如 GitHub Work',
+    autocomplete: 'off',
+    oninput: (event: Event) => {
+      draft.title = (event.target as HTMLInputElement).value;
+      markEditorDirty();
+      if (!isCreate) heading.textContent = draft.title.trim() || '未命名账号';
+    },
+  });
+  const usernameInput = h('input', {
+    class: 'input',
+    id: 'field-username',
+    type: 'text',
+    value: draft.username,
+    placeholder: '用户名或邮箱，可留空',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    oninput: (event: Event) => {
+      draft.username = (event.target as HTMLInputElement).value;
+      markEditorDirty();
+    },
+  });
+  const passwordInput = h('input', {
+    class: 'input',
+    id: 'field-password',
+    type: editor.showPassword ? 'text' : 'password',
+    value: draft.password,
+    placeholder: '可留空（例如仅 TOTP 的账号）',
+    autocomplete: 'new-password',
+    spellcheck: 'false',
+    oninput: (event: Event) => {
+      draft.password = (event.target as HTMLInputElement).value;
+      markEditorDirty();
+    },
+  }) as HTMLInputElement;
+  const passwordToggle = h(
+    'button',
+    {
+      type: 'button',
+      class: 'input-action',
+      'aria-label': editor.showPassword ? '隐藏密码' : '显示密码',
+      title: editor.showPassword ? '隐藏密码' : '显示密码',
+      onclick: () => {
+        editor.showPassword = !editor.showPassword;
+        passwordInput.type = editor.showPassword ? 'text' : 'password';
+        const label = editor.showPassword ? '隐藏密码' : '显示密码';
+        passwordToggle.title = label;
+        passwordToggle.setAttribute('aria-label', label);
+        clear(passwordToggle);
+        passwordToggle.appendChild(icon(editor.showPassword ? 'eyeOff' : 'eye', 16));
+      },
+    },
+    icon(editor.showPassword ? 'eyeOff' : 'eye', 16),
+  );
+
+  form.appendChild(
+    h(
+      'section',
+      { class: 'form-section' },
+      h('h3', {}, '基本信息'),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '标题'), titleInput),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '用户名'), usernameInput),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { class: 'field-label', for: 'field-password' }, '密码'),
+        h('div', { class: 'input-wrap' }, passwordInput, passwordToggle),
+      ),
+    ),
+  );
+
+  // URLs section
+  const urlRows = h('div', { class: 'url-list-editor' });
+  draft.urls.forEach((url, index) => {
+    const urlInput = h('input', {
+      class: 'input',
+      type: 'text',
+      value: url,
+      placeholder: 'https://example.com/login',
+      spellcheck: 'false',
+      autocomplete: 'off',
+      'aria-label': '登录 URL ' + (index + 1),
+      oninput: (event: Event) => {
+        draft.urls[index] = (event.target as HTMLInputElement).value;
+        markEditorDirty();
+        updateDerivedPreview();
+      },
+    });
+    const removeUrl = h(
+      'button',
+      {
+        type: 'button',
+        class: 'icon-button url-remove',
+        title: '移除此 URL',
+        'aria-label': '移除 URL ' + (index + 1),
+        disabled: draft.urls.length <= 1,
+        onclick: () => {
+          if (draft.urls.length <= 1) return;
+          draft.urls.splice(index, 1);
+          markEditorDirty();
+          renderEditor();
+        },
+      },
+      icon('close', 15),
+    );
+    urlRows.appendChild(h('div', { class: 'url-row' }, urlInput, removeUrl));
+  });
+  const addUrlButton = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-ghost btn-sm add-url-btn',
+      onclick: () => {
+        draft.urls.push('');
+        markEditorDirty();
+        renderEditor();
+        window.requestAnimationFrame(() => {
+          const inputs = editorRegionEl.querySelectorAll<HTMLInputElement>('.url-list-editor input');
+          inputs[inputs.length - 1]?.focus();
+        });
+      },
+    },
+    icon('plus', 14),
+    '添加 URL',
+  );
+  const derivedBox = h(
+    'div',
+    { class: 'derived-box' },
+    h('div', { class: 'derived-row' }, h('span', { class: 'derived-label' }, '派生站点'), h('strong', { class: 'derived-site', id: 'derived-site' }, '')),
+    h('div', { class: 'derived-row' }, h('span', { class: 'derived-label' }, '派生主机范围'), h('div', { class: 'derived-hosts', id: 'derived-hosts' })),
+  );
+  form.appendChild(
+    h(
+      'section',
+      { class: 'form-section' },
+      h(
+        'div',
+        { class: 'section-head' },
+        h('h3', {}, '登录地址'),
+        h('span', { class: 'section-hint' }, '第一条 URL 决定站点分组'),
+      ),
+      urlRows,
+      addUrlButton,
+      derivedBox,
+    ),
+  );
+
+  // TOTP section
+  const totpSection = h(
+    'section',
+    { class: 'form-section' },
+    h(
+      'div',
+      { class: 'section-head' },
+      h('h3', {}, '验证码（TOTP）'),
+      h('span', { class: 'section-hint' }, '可选'),
+    ),
+  );
+  if (!draft.totpEnabled) {
+    totpSection.appendChild(h('p', { class: 'section-note' }, '该账号当前没有 TOTP 验证码配置。'));
+    totpSection.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ghost btn-sm add-totp-btn',
+          onclick: () => {
+            draft.totpEnabled = true;
+            markEditorDirty();
+            renderEditor();
+            window.requestAnimationFrame(() => document.getElementById('field-totp-secret')?.focus());
+          },
+        },
+        icon('plus', 14),
+        '添加 TOTP',
+      ),
+    );
+  } else {
+    const secretInput = h('input', {
+      class: 'input mono',
+      id: 'field-totp-secret',
+      type: 'text',
+      value: draft.totpSecret,
+      placeholder: 'Base32 secret，例如 JBSWY3DPEHPK3PXP',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      oninput: (event: Event) => {
+        draft.totpSecret = (event.target as HTMLInputElement).value;
+        markEditorDirty();
+      },
+    });
+    const algorithmSelect = h('select', {
+      class: 'select',
+      'aria-label': 'TOTP 算法',
+      onchange: (event: Event) => {
+        draft.totpAlgorithm = (event.target as HTMLSelectElement).value as TotpAlgorithm;
+        markEditorDirty();
+      },
+    }) as HTMLSelectElement;
+    for (const algorithm of ['SHA1', 'SHA256', 'SHA512'] as TotpAlgorithm[]) {
+      algorithmSelect.appendChild(h('option', { value: algorithm, selected: draft.totpAlgorithm === algorithm }, algorithm));
+    }
+    const digitsSelect = h('select', {
+      class: 'select',
+      'aria-label': 'TOTP 位数',
+      onchange: (event: Event) => {
+        draft.totpDigits = Number((event.target as HTMLSelectElement).value) as TotpDigits;
+        markEditorDirty();
+      },
+    }) as HTMLSelectElement;
+    for (const digits of [6, 7, 8] as TotpDigits[]) {
+      digitsSelect.appendChild(h('option', { value: String(digits), selected: draft.totpDigits === digits }, digits + ' 位'));
+    }
+    const periodInput = h('input', {
+      class: 'input',
+      type: 'number',
+      min: '1',
+      max: '3600',
+      step: '1',
+      value: draft.totpPeriod,
+      'aria-label': 'TOTP 周期（秒）',
+      oninput: (event: Event) => {
+        draft.totpPeriod = (event.target as HTMLInputElement).value;
+        markEditorDirty();
+      },
+    });
+    const issuerInput = h('input', {
+      class: 'input',
+      type: 'text',
+      value: draft.totpIssuer,
+      placeholder: '例如 GitHub',
+      autocomplete: 'off',
+      oninput: (event: Event) => {
+        draft.totpIssuer = (event.target as HTMLInputElement).value;
+        markEditorDirty();
+      },
+    });
+    const totpAccountInput = h('input', {
+      class: 'input',
+      type: 'text',
+      value: draft.totpAccount,
+      placeholder: '用于 TOTP 标签，可留空',
+      autocomplete: 'off',
+      oninput: (event: Event) => {
+        draft.totpAccount = (event.target as HTMLInputElement).value;
+        markEditorDirty();
+      },
+    });
+    totpSection.appendChild(h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Secret'), secretInput));
+    totpSection.appendChild(
+      h(
+        'div',
+        { class: 'field-grid field-grid-3' },
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '算法'), algorithmSelect),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '位数'), digitsSelect),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '周期（秒）'), periodInput),
+      ),
+    );
+    totpSection.appendChild(
+      h(
+        'div',
+        { class: 'field-grid field-grid-2' },
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Issuer'), issuerInput),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Account 标签'), totpAccountInput),
+      ),
+    );
+    totpSection.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ghost btn-sm remove-totp-btn',
+          onclick: () => {
+            draft.totpEnabled = false;
+            markEditorDirty();
+            renderEditor();
+          },
+        },
+        icon('trash', 14),
+        '移除 TOTP',
+      ),
+    );
+  }
+  form.appendChild(totpSection);
+
+  // Notes and tags
+  const tagsInput = h('input', {
+    class: 'input',
+    id: 'field-tags',
+    type: 'text',
+    value: draft.tagsText,
+    placeholder: '用逗号分隔，例如 work, personal',
+    autocomplete: 'off',
+    oninput: (event: Event) => {
+      draft.tagsText = (event.target as HTMLInputElement).value;
+      markEditorDirty();
+    },
+  });
+  const notesInput = h('textarea', {
+    class: 'textarea',
+    id: 'field-notes',
+    rows: '4',
+    placeholder: '恢复码、备用联系方式或其他备注',
+    oninput: (event: Event) => {
+      draft.notes = (event.target as HTMLTextAreaElement).value;
+      markEditorDirty();
+    },
+  }) as HTMLTextAreaElement;
+  notesInput.value = draft.notes;
+  form.appendChild(
+    h(
+      'section',
+      { class: 'form-section' },
+      h('h3', {}, '备注与标签'),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '标签'), tagsInput),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '备注'), notesInput),
+    ),
+  );
+
+  // Footer
+  const saveButton = h(
+    'button',
+    { type: 'submit', class: 'btn btn-primary editor-save' },
+    icon('check', 15),
+    isCreate ? '创建账号' : '保存修改',
+  );
+  const cancelButton = h(
+    'button',
+    { type: 'button', class: 'btn btn-secondary', onclick: () => void attemptCloseEditor() },
+    '取消',
+  );
+  const footer = h('div', { class: 'editor-footer' }, saveButton, cancelButton);
+  if (!isCreate) {
+    footer.appendChild(
+      h(
+        'button',
+        { type: 'button', class: 'btn btn-ghost-danger editor-delete', onclick: () => void deleteCurrentAccount() },
+        icon('trash', 15),
+        '删除账号',
+      ),
+    );
+  }
+  form.appendChild(footer);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    saveEditor();
+  });
+  editorRegionEl.appendChild(form);
+  updateDerivedPreview();
+}
+
+function applyEditorShell(): void {
+  const editing = Boolean(state.editor);
+  appShell.classList.toggle('editing', editing);
+  if (editing) setSidebarOpen(false);
+}
+
+function focusEditorTitle(): void {
+  window.requestAnimationFrame(() => {
+    const input = document.getElementById('field-title') as HTMLInputElement | null;
+    if (input) input.focus();
+  });
+}
+
+async function confirmDiscardIfDirty(): Promise<boolean> {
+  if (!state.editor?.dirty) return true;
+  return openDialog({
+    title: '放弃未保存的修改？',
+    body: '当前账号的修改尚未保存，切换或关闭后将丢失这些修改。',
+    confirmLabel: '放弃修改',
+    cancelLabel: '继续编辑',
+    danger: true,
+  });
+}
+
+async function openEditorForAccount(accountId: string): Promise<void> {
+  if (state.editor?.mode === 'edit' && state.editor.accountId === accountId) return;
+  if (!(await confirmDiscardIfDirty())) return;
+  const account = state.vault.accounts.find((entry) => entry.id === accountId);
+  if (!account) return;
+  closeExportMenu();
+  state.editor = {
+    mode: 'edit',
+    accountId: account.id,
+    draft: draftFromAccount(account),
+    dirty: false,
+    error: null,
+    showPassword: false,
+  };
+  applyEditorShell();
+  renderEditor();
+  editorRegionEl.scrollTop = 0;
+  focusEditorTitle();
+}
+
+async function openNewEditor(): Promise<void> {
+  if (!(await confirmDiscardIfDirty())) return;
+  closeExportMenu();
+  state.editor = {
+    mode: 'create',
+    accountId: null,
+    draft: defaultDraft(),
+    dirty: false,
+    error: null,
+    showPassword: false,
+  };
+  applyEditorShell();
+  renderEditor();
+  editorRegionEl.scrollTop = 0;
+  focusEditorTitle();
+}
+
+function closeEditorNow(): void {
+  state.editor = null;
+  applyEditorShell();
+  renderEditor();
+}
+
+async function attemptCloseEditor(): Promise<void> {
+  if (!state.editor) return;
+  if (!(await confirmDiscardIfDirty())) return;
+  closeEditorNow();
+}
+
+function saveEditor(): void {
+  const editor = state.editor;
+  if (!editor) return;
+  const id = editor.mode === 'edit' && editor.accountId ? editor.accountId : 'acct-' + globalThis.crypto.randomUUID();
+  const candidate = candidateFromDraft(editor.draft, id);
+  const accounts = editor.mode === 'edit'
+    ? state.vault.accounts.map((account) => (account.id === id ? candidate : account))
+    : [...state.vault.accounts, candidate];
+  try {
+    state.vault = validateVault({ schemaVersion: 3, accounts });
+  } catch (error) {
+    editor.error = friendlySaveError(error);
+    renderEditor();
+    editorRegionEl.scrollTop = 0;
+    return;
+  }
+  const wasCreate = editor.mode === 'create';
+  const saved = persistVault();
+  closeEditorNow();
+  normalizeFilter();
+  renderSidebar();
+  updateHeader();
+  renderList();
+  const baseMessage = wasCreate ? '已创建账号“' + candidate.title.trim() + '”' : '已保存修改';
+  showToast(saved ? baseMessage : baseMessage + '（未能写入 localStorage）', saved ? 'success' : 'error');
+}
+
+async function deleteCurrentAccount(): Promise<void> {
+  const editor = state.editor;
+  if (!editor || editor.mode !== 'edit' || !editor.accountId) return;
+  const account = state.vault.accounts.find((entry) => entry.id === editor.accountId);
+  if (!account) return;
+  const confirmed = await openDialog({
+    title: '删除这个账号？',
+    body: '“' + account.title + '”将从当前原型保险库中移除，此操作不可撤销。',
+    confirmLabel: '删除账号',
+    cancelLabel: '取消',
+    danger: true,
+  });
+  if (!confirmed) return;
+  try {
+    state.vault = validateVault({ schemaVersion: 3, accounts: state.vault.accounts.filter((entry) => entry.id !== account.id) });
+  } catch (error) {
+    showToast(friendlySaveError(error), 'error');
+    return;
+  }
+  const saved = persistVault();
+  closeEditorNow();
+  normalizeFilter();
+  renderSidebar();
+  updateHeader();
+  renderList();
+  showToast(saved ? '已删除“' + account.title + '”' : '已删除（未能写入 localStorage）', saved ? 'success' : 'error');
+}
+
+async function resetPrototype(): Promise<void> {
+  const confirmed = await openDialog({
+    title: '重置为示例数据？',
+    body: '将丢弃当前原型中的全部修改，恢复为 10 个示例账号。正式保险库不会受到影响。',
+    confirmLabel: '重置',
+    cancelLabel: '取消',
+    danger: true,
+  });
+  if (!confirmed) return;
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+  state.vault = seedVault();
+  persistVault();
+  state.filter = { type: 'all' };
+  state.query = '';
+  searchInputEl.value = '';
+  state.editor = null;
+  closeExportMenu();
+  setSidebarOpen(false);
+  applyEditorShell();
+  renderEditor();
+  renderSidebar();
+  updateHeader();
+  renderList();
+  showToast('已重置为示例数据', 'success');
+}
+
+function exportAppleCsv(): void {
+  closeExportMenu();
+  try {
+    const csv = toApplePasswordsCsv(state.vault);
+    downloadFile('crypt-apple-passwords-' + exportStamp(new Date()) + '.csv', csv, 'text/csv;charset=utf-8');
+    showToast('已导出 Apple Passwords CSV（明文文件，请妥善保管）', 'success');
+  } catch (error) {
+    showToast('导出失败：' + (error instanceof Error ? error.message : '未知错误'), 'error');
+  }
+}
+
+function exportBackupJson(): void {
+  closeExportMenu();
+  try {
+    const backup = createCryptBackup(state.vault);
+    downloadFile('crypt-backup-' + exportStamp(new Date()) + '.json', serializeCryptBackup(backup), 'application/json;charset=utf-8');
+    showToast('已导出 Crypt 备份 JSON（明文文件，请妥善保管）', 'success');
+  } catch (error) {
+    showToast('导出失败：' + (error instanceof Error ? error.message : '未知错误'), 'error');
+  }
+}
+
+function showImportPlaceholder(): void {
+  closeExportMenu();
+  void openDialog({
+    title: '导入 CSV',
+    body: '导入流程将在下一轮结合 v3 存储模型重新设计；当前原型先聚焦账号管理、编辑与导出体验。',
+    confirmLabel: '知道了',
+    cancelLabel: null,
+  });
+}
+
+function buildShell(): void {
+  root = document.getElementById('app') as HTMLElement;
+  appShell = h('div', { class: 'manager', id: 'manager' });
+
+  const sidebarBackdrop = h('div', { class: 'sidebar-backdrop', onclick: () => setSidebarOpen(false) });
+  sidebarEl = h('aside', { class: 'sidebar', id: 'sidebar', 'aria-label': '保险库导航' });
+  menuButtonEl = h(
+    'button',
+    {
+      type: 'button',
+      class: 'icon-button menu-button',
+      title: '打开导航',
+      'aria-label': '打开导航',
+      'aria-expanded': 'false',
+      onclick: () => setSidebarOpen(!state.sidebarOpen),
+    },
+    icon('menu', 20),
+  ) as HTMLButtonElement;
+  titleEl = h('h1', { id: 'view-title' }, '所有账号');
+  subtitleEl = h('p', { id: 'view-subtitle' }, '');
+  const headerActions = h('div', { class: 'header-actions' });
+  const importButton = h(
+    'button',
+    { type: 'button', class: 'btn btn-secondary', onclick: showImportPlaceholder },
+    icon('upload', 15),
+    '导入',
+  );
+  exportWrapEl = h('div', { class: 'menu-wrap' });
+  const exportButton = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-secondary btn-export',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+      onclick: (event: Event) => {
+        event.stopPropagation();
+        toggleExportMenu();
+      },
+    },
+    icon('download', 15),
+    '导出',
+    icon('chevronDown', 13),
+  );
+  exportMenuEl = h(
+    'div',
+    { class: 'export-menu', role: 'menu', 'aria-label': '导出选项' },
+    h(
+      'button',
+      { type: 'button', class: 'export-item', role: 'menuitem', dataset: { exportType: 'apple-csv' }, onclick: exportAppleCsv },
+      h('span', { class: 'export-item-icon' }, icon('download', 16)),
+      h(
+        'span',
+        { class: 'export-item-text' },
+        h('span', { class: 'export-item-title' }, 'Apple Passwords CSV'),
+        h('span', { class: 'export-item-desc' }, 'Title, URL, Username, Password, Notes, OTPAuth'),
+      ),
+    ),
+    h(
+      'button',
+      { type: 'button', class: 'export-item', role: 'menuitem', dataset: { exportType: 'backup-json' }, onclick: exportBackupJson },
+      h('span', { class: 'export-item-icon' }, icon('key', 16)),
+      h(
+        'span',
+        { class: 'export-item-text' },
+        h('span', { class: 'export-item-title' }, 'Crypt 备份（JSON）'),
+        h('span', { class: 'export-item-desc' }, '完整保留 Vault v3 的明文备份'),
+      ),
+    ),
+    h('div', { class: 'export-menu-note' }, '导出文件均为明文，请妥善保管'),
+  );
+  exportWrapEl.appendChild(exportButton);
+  exportWrapEl.appendChild(exportMenuEl);
+  const addButton = h(
+    'button',
+    { type: 'button', class: 'btn btn-primary add-account-button', onclick: () => void openNewEditor() },
+    icon('plus', 16),
+    '新增账号',
+  );
+  append(headerActions, [importButton, exportWrapEl, addButton]);
+
+  const contentHeader = h(
+    'header',
+    { class: 'content-header' },
+    h('div', { class: 'title-block' }, h('div', { class: 'title-line' }, menuButtonEl, titleEl), subtitleEl),
+    headerActions,
+  );
+
+  searchInputEl = h('input', {
+    id: 'search-input',
+    class: 'input search-input',
+    type: 'text',
+    placeholder: '搜索标题、用户名、URL、备注或标签',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'aria-label': '搜索账号',
+  }) as HTMLInputElement;
+  searchClearEl = h(
+    'button',
+    { type: 'button', class: 'search-clear hidden', title: '清除搜索', 'aria-label': '清除搜索' },
+    icon('close', 15),
+  ) as HTMLButtonElement;
+  searchInputEl.addEventListener('input', () => {
+    state.query = searchInputEl.value;
+    searchClearEl.classList.toggle('hidden', state.query === '');
+    updateHeader();
+    renderList();
+  });
+  searchClearEl.addEventListener('click', () => {
+    state.query = '';
+    searchInputEl.value = '';
+    searchClearEl.classList.add('hidden');
+    updateHeader();
+    renderList();
+    searchInputEl.focus();
+  });
+  resultCountEl = h('span', { class: 'result-count', id: 'result-count' }, '');
+  const toolbar = h(
+    'div',
+    { class: 'toolbar' },
+    h('div', { class: 'search-wrap' }, icon('search', 16), searchInputEl, searchClearEl),
+    resultCountEl,
+  );
+  accountListEl = h('div', { class: 'account-list', id: 'account-list' });
+  const listScroll = h('main', { class: 'list-scroll', id: 'list-scroll' }, accountListEl);
+  const mainColumn = h('div', { class: 'main-column' }, h('div', { class: 'main-top' }, contentHeader, toolbar), listScroll);
+
+  editorRegionEl = h('aside', { class: 'editor-region', id: 'editor-region', 'aria-label': '账号编辑面板' });
+  const editorBackdrop = h('div', { class: 'editor-backdrop', onclick: () => void attemptCloseEditor() });
+
+  append(appShell, [sidebarBackdrop, sidebarEl, mainColumn, editorBackdrop, editorRegionEl]);
+  modalRootEl = h('div', { id: 'modal-root' });
+  toastRootEl = h('div', { class: 'toast-root', id: 'toast-root' });
+  append(root, [appShell, modalRootEl, toastRootEl]);
+
+  document.addEventListener('click', (event) => {
+    if (!state.exportMenuOpen) return;
+    const target = event.target instanceof Node ? event.target : null;
+    if (!target || !exportWrapEl.contains(target)) closeExportMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (modalRootEl.childElementCount > 0) return;
+    if (event.key === 'Escape') {
+      if (state.exportMenuOpen) {
+        closeExportMenu();
+        return;
+      }
+      if (state.sidebarOpen) {
+        setSidebarOpen(false);
+        return;
+      }
+      if (state.editor) void attemptCloseEditor();
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (window.innerWidth > 860 && state.sidebarOpen) setSidebarOpen(false);
+  });
+}
+
+function init(): void {
+  state.vault = loadInitialVault();
+  buildShell();
+  renderSidebar();
+  updateHeader();
+  renderList();
+  renderEditor();
+}
+
+init();

@@ -10,6 +10,8 @@ Files:
 - `src/prototype/schema.ts` — types, validation/normalization, URL → host scope helpers, derived site grouping.
 - `fixtures/vault.example.json` — synthetic vault with 10 accounts covering the user stories.
 - `prototype.html` + `src/prototype/` — storage prototype page (grouped/raw view + JSON).
+- `src/prototype/export.ts` — Apple Passwords CSV export and versioned lossless Crypt JSON backup (`tests/prototype-export.test.ts`).
+- `manager.html` + `src/manager/` — standalone management panel prototype over schema v3 (list, search, edit/create/delete, export).
 - `tests/storage-schema.test.ts` — JSON Schema/Ajv agreement, validation, derived scope, grouping.
 
 ---
@@ -272,6 +274,59 @@ No persistence, no FillPolicy controls, no import UI.
 
 ---
 
+## 6.1 Management panel prototype (`manager.html`)
+
+A standalone full-page responsive HTML/CSS/TS page that exercises schema v3 as
+the proposed management UI, including the edit and export workflows that were
+out of scope for the first storage prototype.
+
+```bash
+npm run manager
+# http://127.0.0.1:4173/manager.html
+# or chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/manager.html after npm run build
+```
+
+Layout (adaptive, no fixed max-width):
+
+- **Sidebar**: brand, `所有账号` with total count, derived site groups (first-URL
+  registrable domain, `无站点` last) with counts, tag list with counts, prototype
+  note and `重置示例数据`.
+- **Main column**: header with current scope title/counts, `导入` (placeholder
+  explaining import will be redesigned on v3), `导出` menu and `新增账号`; search
+  across title/username/URLs/hosts/notes/tags (never passwords); grouped account
+  rows showing title, tags, username, derived host chips (primary marked) and
+  TOTP/edit affordances.
+- **Editor drawer**: opens inline as a 392 px right column on wide screens
+  (> 1180 px) and as a right-side overlay with backdrop below that. Handles both
+  create and edit: title, username, password (masked by default with reveal
+  toggle), ordered `urls[]` with add/remove, live derived site/host preview,
+  optional TOTP (`secret`, algorithm, digits, period, issuer, account label),
+  tags (comma-separated), notes. Unsaved edits are tracked and guarded by a
+  confirmation dialog; schema validation errors are shown inline in Chinese;
+  delete asks for confirmation. Wide-screen layout is three columns only while
+  editing; below 860 px the sidebar collapses to an off-canvas drawer and menu
+  button, and rows stack with labeled cells below 760 px.
+- **Export menu**: working downloads for Apple Passwords CSV (`Title, URL,
+  Username, Password, Notes, OTPAUTH`; RFC 4180 quoted; CRLF; extra URLs appended
+  to Notes under `Other URLs:`; tags omitted with the JSON backup as the lossless
+  option) and `Crypt 备份（JSON）` (`format: crypt-backup`, `formatVersion: 1`,
+  `exportedAt`, validated Vault v3). Both are explicit plaintext files with a
+  warning in the menu and toast.
+- **Persistence**: prototype-only `localStorage` key
+  `crypt.manager.prototype.vault.v3`, seeded from `fixtures/vault.example.json`
+  and reset on demand. It never reads or writes the production IndexedDB vault.
+
+Verified in Helium 0.23.4.1 at 1440/800/480 px (48 browser checks): load/filter/
+search, edit/save/reload/delete/create validation, discard confirmation, export
+CSV/JSON contents and filename patterns, reset, responsive drawers/overlay,
+zero page errors and zero external requests. Export formats are covered by 8
+unit tests in `tests/prototype-export.test.ts`.
+
+Not included yet (next round): real CSV import into v3 accounts, persistence in
+IndexedDB, wiring into `background.ts`/`content.js`, and FillPolicy.
+
+---
+
 ## 7. Remaining questions / notes
 
 1. **Secondary email from Proton**: v3 keeps one `username` and drops the separate
@@ -294,7 +349,11 @@ No persistence, no FillPolicy controls, no import UI.
 
 ## 8. Next steps after this storage design is accepted
 
-1. Freeze Schema v3 and replace production storage/panel view with it.
+1. Freeze Schema v3 and replace production storage/panel view with it (using
+   the `manager.html` prototype as the UI direction).
 2. Design FillPolicy separately on top of derived host scope (`accountCoversHost`).
 3. Design import adapters/planner that produce/update Account records, with merge
    provenance kept outside the Account schema.
+4. Decide whether Crypt JSON backup is also the import format for restore, and
+   whether export stays plaintext or moves behind an explicit confirmation/archive
+   step.

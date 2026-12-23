@@ -11,7 +11,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "extension-id": "node scripts/extension-id.mjs",
-    "prototype": "vite --host 127.0.0.1 --port 4173"
+    "prototype": "vite --host 127.0.0.1 --port 4173 --open /prototype.html",
+    "manager": "vite --host 127.0.0.1 --port 4173 --open /manager.html"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
