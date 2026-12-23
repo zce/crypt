@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Crypt",
+  "short_name": "Crypt",
+  "version": "0.1.0",
+  "description": "本地加密的个人密码与 TOTP 保险库：单向导入 Apple Passwords / Proton Pass CSV，无网络请求。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAw6EIueM6uoh1gO5eY3MFk/GntTCTYMLuNrX8soUpsXrqCjWXcpEo+TStxRhDPuR6jz0Of/VIR4tGeJ7b67UV08CCgMauM3/HFkyJTSGRczZhwea6pKlgkCNRRRws4SdBrfCR3Qx+pn0+JzhhW7PsLDkMyfhxhPThQgsB3i6bfwt+/UWWmDGGbzNMUe/dOtYV0yjaSycqROIPHBUnqUd4FnbqQZ8AXU43tMnZyPKtLMu00WF+ReBmvNo9q1kcU4+AtY6JBFcMvvKVpMOwv6ABrSc0luUiddBQ3nwk+RO+L3hKlEGkwBDfcSkxySmoctYePwcDTNGzNqTOmCYWI1C7NQIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Crypt — 本地密码保险库",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

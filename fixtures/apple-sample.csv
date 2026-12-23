@@ -1,0 +1,9 @@
+Title,URL,Username,Password,Notes,OTPAuth
+Example Mail,https://mail.example.com/login,alice@example.com,synthetic-apple-mail-1,"Primary mail account.
+Recovery codes are stored offline.",otpauth://totp/Example%20Mail:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Mail&algorithm=SHA1&digits=6&period=30
+Example Shop,https://shop.example.co.uk/account,alice@example.com,"synthetic-shop-pass,with ""quotes""","Multi-line note:
+second line, with a comma.",otpauth://totp/Example%20Shop:alice?secret=MFRGGZDFMZTWQ2LK&issuer=Example%20Shop&algorithm=SHA256&digits=8&period=60
+Example Forum,https://forum.example.org/login,Alice@Example.com,synthetic-forum-pass,Old forum account (no 2FA).,
+Intranet Legacy,,alice-local,synthetic-intranet-pass,"No URL on purpose; still searchable.
+Second line.",
+GitHub Pages Site,https://alice.github.io/login,alice,synthetic-pages-pass,Personal site hosted on github.io.,otpauth://totp/GitHub%20Pages:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=GitHub%20Pages

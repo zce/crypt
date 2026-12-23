@@ -1,0 +1,7 @@
+name,url,username,password,totp,note,vault
+Example Mail (Proton),https://mail.example.com/login,alice@example.com,synthetic-apple-mail-1,otpauth://totp/Example%20Mail:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Mail,Same login as Apple.,Personal
+Example Shop (Proton),https://shop.example.co.uk/account,alice@example.com,synthetic-proton-shop-2,JBSWY3DPEHPK3PXP,Different password from the Apple entry.,Personal
+Example Forum,"https://forum.example.org/login, https://www.example.community/login",alice@example.com,synthetic-forum-pass,,,Personal
+Example Bank,https://secure.bank.example.net/login,alice@example.com,synthetic-bank-pass-4,jbswy3dpehpk3pxp,Synthetic bank login.,Finance
+GitHub Pages Site,https://alice.github.io/login,alice,synthetic-pages-pass,gezdgnbvgy3tqojqgezdgnbvgy3tqojq,,Personal
+Example Bank (duplicate row),https://secure.bank.example.net/login,alice@example.com,synthetic-bank-pass-4,JBSWY3DPEHPK3PXP,Synthetic bank login.,Finance
