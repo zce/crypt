@@ -650,6 +650,10 @@ button:disabled { cursor: not-allowed; }
 .totp-seconds { flex: 0 0 auto; min-width: 24px; color: var(--text-3); font-size: 10px; text-align: right; font-variant-numeric: tabular-nums; }
 .totp-live-actions { display: flex; flex: 0 0 auto; gap: 4px; }
 
+.totp-parse-note { margin: -3px 0 8px; color: var(--text-3); font-size: 10px; line-height: 1.45; }
+.totp-parse-note.success { color: var(--accent); }
+.totp-parse-note.error { color: var(--danger); }
+
 .editor-footer {
   position: sticky;
   bottom: 0;

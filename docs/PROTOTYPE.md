@@ -316,7 +316,13 @@ Layout (adaptive, no fixed max-width, tuned for vaults of 300-500 accounts):
   half-period digit grouping, remaining seconds and progress bar (red in the last
   5 s), a `复制` action, and a `二维码` dialog. Editing fields updates the preview
   live; incomplete/invalid configuration disables the actions and shows a
-  waiting state. The QR dialog renders `otpauth://totp/...` locally as an inline
+  waiting state. The Secret field accepts either a raw Base32 key or a pasted
+  `otpauth://totp/...` setup link: a link is parsed locally with `parseOtpAuthUri`
+  and fills secret, issuer, account label, algorithm, digits and period, with an
+  inline status line (or a safe error message for unsupported/malformed links).
+  This relies on the normal browser paste event, so it needs no extra clipboard
+  permission; reading the clipboard directly or decoding a QR image would require
+  additional permissions/decoder work and is intentionally not done. The QR dialog renders `otpauth://totp/...` locally as an inline
   SVG via the dependency-free encoder in `src/manager/qr.ts` (byte mode, EC
   level M, versions 1-40, mask selection); it shows the account identity, scan
   hint and a warning that the QR contains the TOTP secret. Escape, backdrop click
@@ -331,11 +337,14 @@ Layout (adaptive, no fixed max-width, tuned for vaults of 300-500 accounts):
   `crypt.manager.prototype.vault.v3`, seeded from `fixtures/vault.example.json`
   and reset on demand. It never reads or writes the production IndexedDB vault.
 
-Verified in Helium 0.23.4.1 at 1440/800/480 px (57 browser checks): compact
+Verified in Helium 0.23.4.1 at 1440/800/480 px (61 browser checks): compact
 density and icon-only edit action, load/filter/search, edit/save/reload/delete/
-create validation, discard confirmation, TOTP invalid state, live code matching
-an independent Node HMAC-SHA1 computation with countdown/progress, copy, QR
-modal SVG/identity/warning and Escape/close behavior, export CSV/JSON contents
+create validation, discard confirmation, TOTP invalid state, unsupported
+`otpauth://` link error, pasted `otpauth://totp/...` URI filling all TOTP fields
+and showing inline confirmation, live code matching an independent Node
+HMAC-SHA256 computation (8 digits, 60 s) with countdown/progress, raw lowercase
+Base32 input resetting the hint, copy, QR modal SVG/identity/warning and
+Escape/close behavior, export CSV/JSON contents
 and filename patterns, reset, responsive drawers/overlay, zero page errors and
 zero external requests. Export formats are covered by 8 unit tests in
 `tests/prototype-export.test.ts`; the QR encoder is covered by 10 unit tests in

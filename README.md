@@ -43,7 +43,7 @@ Before changing import or autofill policy, the storage model is being prototyped
 - **Design document**: [`docs/PROTOTYPE.md`](docs/PROTOTYPE.md) — industry-practice decisions for the six storage questions, user stories → storage decisions, Account/Vault schema v3, URL-derived host scopes, derived grouping, standards landscape (FIDO CXF/CXP, PSL, RFC 6238/4226, KeePass KDBX) and remaining notes.
 - **Contract files**: `schema/vault.schema.json` (JSON Schema draft 2020-12, `schemaVersion: 3`), `fixtures/vault.example.json`, `src/prototype/schema.ts`.
 - **Interactive page**: run `npm run prototype` and open `http://127.0.0.1:4173/prototype.html` (or after `npm run build`, open `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`). It shows seven real user stories, the 10-account example vault grouped by derived site (toggle to raw stored account order), and the raw Vault JSON.
-- **Manager panel prototype**: run `npm run manager` and open `http://127.0.0.1:4173/manager.html` (or `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/manager.html` after `npm run build`). A standalone full-page adaptive management UI over schema v3 sized for large vaults (compact ~36 px account rows, 224 px sidebar, small controls, inline tags): sidebar (all accounts, derived sites, tags), grouped list, search, inline editor drawer for creating/editing/deleting accounts (masked password toggle, ordered URLs with live derived site/host preview, optional TOTP, tags, notes). For accounts with TOTP the editor shows the current code with countdown/progress and copy action, plus a locally generated QR code dialog (offline encoder, no network) for adding the TOTP to a phone authenticator. Export actions produce Apple Passwords CSV and lossless Crypt JSON backup. Prototype edits live in that page's `localStorage`, never in the production vault.
+- **Manager panel prototype**: run `npm run manager` and open `http://127.0.0.1:4173/manager.html` (or `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/manager.html` after `npm run build`). A standalone full-page adaptive management UI over schema v3 sized for large vaults (compact ~36 px account rows, 224 px sidebar, small controls, inline tags): sidebar (all accounts, derived sites, tags), grouped list, search, inline editor drawer for creating/editing/deleting accounts (masked password toggle, ordered URLs with live derived site/host preview, optional TOTP, tags, notes). For accounts with TOTP the editor shows the current code with countdown/progress and copy action, plus a locally generated QR code dialog (offline encoder, no network) for adding the TOTP to a phone authenticator. In the TOTP Secret field you can paste either a raw Base32 key or an `otpauth://totp/...` setup link copied from a website; a pasted link is parsed locally and fills secret, issuer, account label, algorithm, digits and period automatically (no clipboard-read permission needed; unsupported/malformed links show an inline error). Export actions produce Apple Passwords CSV and lossless Crypt JSON backup. Prototype edits live in that page's `localStorage`, never in the production vault.
 - **Scope**: additive prototype. The 0.2.1 panel, import pipeline and content script below are unchanged.
 
 Core storage idea (industry-aligned): `Vault { schemaVersion: 3, accounts: Account[] }` — accounts are the primary records; `urls[]` (multiple, primary first) is the single source for derived host scopes and derived site grouping (no stored Site, `hosts[]` or `email`). Account fields: `id, title, username, password, totp?, urls[], notes?, tags?`. Import provenance/history, "conflict" flags and FillPolicy are not stored in this schema. A future CXF/CXP adapter handles interchange.
@@ -702,16 +702,20 @@ JSON v3 with no sites/hosts/email/FillPolicy, no page errors and no external
 requests.
 
 The management panel prototype (`manager.html`) was loaded from `dist/` in the
-same Helium build and verified with 57 browser checks at 1440/800/480 px widths:
+same Helium build and verified with 61 browser checks at 1440/800/480 px widths:
 10 accounts in 7 derived site sections; compact density (36 px rows, 27 px nav
 items, 224 px sidebar, 368 px inline editor, icon-only edit action); sidebar
 site/tag counts and filters; search within filters (passwords not searchable);
 inline editor on wide screens with live derived site/host preview, password
 masking toggle, validation errors, unsaved-change confirmation, create/edit/
 delete with localStorage persistence and sidebar/list refresh; TOTP editor
-preview: invalid state before a secret is entered, live 6-digit code matching an
-independent Node HMAC-SHA1 computation with countdown/progress, copy to
-clipboard, QR dialog rendering an SVG matrix with identity and secret warning,
+preview: invalid state before a secret is entered, malformed/unsupported
+`otpauth://` link inline error, pasting an `otpauth://totp/...` URI filling
+secret/issuer/account label/algorithm/digits/period with an inline confirmation,
+live 8-digit code matching an independent Node HMAC-SHA256 computation (60 s
+period) with countdown/progress, raw lowercase Base32 input still accepted and
+resetting the hint, copy to clipboard, QR dialog rendering an SVG matrix
+(version 7 for the parsed SHA256 URI) with identity and secret warning,
 Escape/close dismissing only the dialog; reset to example data; export menu
 producing a valid Apple Passwords CSV download (edited account, TOTP URI) and a
 versioned 10-account Crypt JSON backup; collapsed sidebar drawer and right-side

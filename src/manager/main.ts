@@ -14,7 +14,7 @@ import {
   toApplePasswordsCsv,
   toOtpAuthUri,
 } from '../prototype/export';
-import { generateTotpNow, normalizeTotpConfig } from '../core/totp';
+import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri } from '../core/totp';
 import { icon } from './icons';
 import { encodeQr, qrDarkPath } from './qr';
 
@@ -927,13 +927,9 @@ function renderEditor(): void {
       id: 'field-totp-secret',
       type: 'text',
       value: draft.totpSecret,
-      placeholder: 'Base32 secret，例如 JBSWY3DPEHPK3PXP',
+      placeholder: 'Base32 secret，或粘贴 otpauth:// 链接',
       autocomplete: 'off',
       spellcheck: 'false',
-      oninput: (event: Event) => {
-        draft.totpSecret = (event.target as HTMLInputElement).value;
-        markEditorDirty();
-      },
     });
     const algorithmSelect = h('select', {
       class: 'select',
@@ -992,6 +988,54 @@ function renderEditor(): void {
         markEditorDirty();
       },
     });
+    const parseNote = h(
+      'p',
+      { class: 'totp-parse-note', id: 'totp-parse-note', role: 'status' },
+      '可粘贴网站提供的 otpauth:// 链接，自动填充算法、位数、周期和名称',
+    );
+    const resetParseNote = (): void => {
+      parseNote.textContent = '可粘贴网站提供的 otpauth:// 链接，自动填充算法、位数、周期和名称';
+      parseNote.classList.remove('success', 'error');
+    };
+    secretInput.addEventListener('input', () => {
+      const raw = secretInput.value;
+      const trimmed = raw.trim();
+      if (/^otpauth:/i.test(trimmed)) {
+        try {
+          const parsed = parseOtpAuthUri(trimmed);
+          draft.totpSecret = parsed.secret;
+          draft.totpAlgorithm = parsed.algorithm;
+          draft.totpDigits = parsed.digits as TotpDigits;
+          draft.totpPeriod = String(parsed.period);
+          draft.totpIssuer = parsed.issuer ?? '';
+          draft.totpAccount = parsed.account ?? '';
+          secretInput.value = parsed.secret;
+          algorithmSelect.value = parsed.algorithm;
+          digitsSelect.value = String(parsed.digits);
+          periodInput.value = String(parsed.period);
+          issuerInput.value = draft.totpIssuer;
+          totpAccountInput.value = draft.totpAccount;
+          const parts = [parsed.issuer, parsed.algorithm, parsed.digits + ' 位', parsed.period + ' 秒'].filter(Boolean);
+          parseNote.textContent = '已从 otpauth 链接解析：' + parts.join(' · ');
+          parseNote.classList.remove('error');
+          parseNote.classList.add('success');
+        } catch (error) {
+          draft.totpSecret = raw;
+          if (!trimmed.includes('?')) {
+            resetParseNote();
+          } else {
+            parseNote.textContent = '无法解析 otpauth 链接：' + (error instanceof Error ? error.message : '格式无效');
+            parseNote.classList.remove('success');
+            parseNote.classList.add('error');
+          }
+        }
+      } else {
+        draft.totpSecret = raw;
+        resetParseNote();
+      }
+      markEditorDirty();
+    });
+
     const liveBox = h(
       'div',
       { class: 'totp-live', id: 'totp-live' },
@@ -1046,7 +1090,10 @@ function renderEditor(): void {
       ),
     );
     totpSection.appendChild(liveBox);
-    totpSection.appendChild(h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Secret'), secretInput));
+    totpSection.appendChild(
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Secret 或链接'), secretInput),
+    );
+    totpSection.appendChild(parseNote);
     totpSection.appendChild(
       h(
         'div',
