@@ -793,7 +793,7 @@ function renderEditor(): void {
       class: 'input',
       type: 'text',
       value: url,
-      placeholder: 'https://example.com/login',
+      placeholder: 'https://example.com',
       spellcheck: 'false',
       autocomplete: 'off',
       'aria-label': '登录 URL ' + (index + 1),

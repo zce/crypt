@@ -113,6 +113,37 @@ function validateTotp(value: unknown, path: string): TotpSecret {
   }
 }
 
+/**
+ * Canonical account URL: valid http/https URLs are reduced to their origin
+ * (scheme + host + explicit non-default port), dropping userinfo, path, query
+ * and fragment. Host scope and grouping already ignore paths; storing origins
+ * prevents path-only duplicates. Unparseable values are preserved trimmed.
+ */
+export function normalizeAccountUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  const parsed = parseUrl(trimmed);
+  if (!parsed) return trimmed;
+  try {
+    return new URL(parsed.normalizedUrl).origin;
+  } catch {
+    return trimmed;
+  }
+}
+
+function normalizeUrlList(value: unknown, path: string): string[] {
+  if (!Array.isArray(value)) throw new SchemaError(path + ': expected an array');
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < value.length; index += 1) {
+    const entry = requireNonEmptyTrimmed(value[index], path + '[' + index + ']');
+    const normalized = normalizeAccountUrl(entry);
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(normalized);
+  }
+  return result;
+}
+
 function validateStringArray(value: unknown, path: string, normalize: (entry: unknown, path: string) => string): string[] {
   if (!Array.isArray(value)) throw new SchemaError(path + ': expected an array');
   const result: string[] = [];
@@ -134,7 +165,7 @@ function validateAccount(value: unknown, path: string): Account {
   const title = requireNonEmptyTrimmed(value.title, path + '.title');
   const username = requireString(value.username, path + '.username').trim();
   const password = requireString(value.password, path + '.password');
-  const urls = validateStringArray(value.urls, path + '.urls', (entry, entryPath) => requireNonEmptyTrimmed(entry, entryPath));
+  const urls = normalizeUrlList(value.urls, path + '.urls');
   const totp = value.totp !== undefined ? validateTotp(value.totp, path + '.totp') : undefined;
   const notes = value.notes !== undefined ? requireString(value.notes, path + '.notes') : undefined;
   const tags = value.tags !== undefined

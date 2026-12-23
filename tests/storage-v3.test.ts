@@ -51,7 +51,7 @@ describe('legacy 0.2.x payload migration', () => {
       username: 'alice@example.com',
       password: 'old-secret',
       totp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30, issuer: 'Legacy Mail' },
-      urls: ['https://mail.example.com/login', 'https://webmail.example.com/'],
+      urls: ['https://mail.example.com', 'https://webmail.example.com'],
       notes: 'Imported with 0.2.x',
       tags: ['Personal'],
     });

@@ -1,7 +1,7 @@
-import { SchemaError, validateVault } from '../schema';
+import { accountHosts, primarySiteKey, SchemaError, validateVault } from '../schema';
 import type { Account, Vault } from '../schema';
+import { normalizeAccountUrl } from '../schema';
 import type { ImportedAccount, ProviderId, ProviderIssue, VaultProvider } from '../providers/types';
-import { primarySiteKey } from '../schema';
 
 export interface ImportPreviewOptions {
   text: string;
@@ -28,8 +28,23 @@ export interface ImportPreview {
   blockReason: string | null;
 }
 
-function matchKey(account: Pick<ImportedAccount, 'title' | 'username' | 'urls'>): string {
-  return (primarySiteKey(account) ?? '') + '\u0000' + account.username.trim().toLowerCase() + '\u0000' + account.title.trim().toLowerCase();
+function normalizeIncoming(account: ImportedAccount): ImportedAccount {
+  return { ...account, urls: unique(account.urls.map(normalizeAccountUrl)) };
+}
+
+/** Dedupe identity: derived primary site + lowercased username. */
+function identityKey(account: Pick<ImportedAccount, 'username' | 'urls'>): string {
+  return (primarySiteKey(account) ?? '') + '\u0000' + account.username.trim().toLowerCase();
+}
+
+/** True when a title looks auto-generated from the site/username rather than human-chosen. */
+function isGenericTitle(account: Pick<ImportedAccount, 'title' | 'urls' | 'username'>): boolean {
+  const title = account.title.trim().toLowerCase();
+  if (!title) return true;
+  if (title === account.username.trim().toLowerCase()) return true;
+  const site = primarySiteKey(account);
+  if (site && title === site.toLowerCase()) return true;
+  return accountHosts(account).some((host) => host.toLowerCase() === title);
 }
 
 function totpEqual(a: ImportedAccount['totp'], b: Account['totp']): boolean {
@@ -61,11 +76,21 @@ function unique(values: readonly string[]): string[] {
   return result;
 }
 
+function mergeTitle(existing: Account, incoming: ImportedAccount): string {
+  const existingTitle = existing.title.trim();
+  const incomingTitle = incoming.title.trim();
+  if (existingTitle.toLowerCase() === incomingTitle.toLowerCase()) return existingTitle;
+  // Prefer a human title over an auto-generated host/username title; otherwise
+  // keep the existing title to avoid churn when syncing across sources.
+  if (isGenericTitle(existing) && !isGenericTitle(incoming)) return incomingTitle;
+  return existingTitle;
+}
+
 function mergeAccount(existing: Account, incoming: ImportedAccount, provider: VaultProvider): Account {
-  const urls = unique([...incoming.urls, ...existing.urls]);
+  const urls = unique([...incoming.urls, ...existing.urls].map(normalizeAccountUrl));
   const merged: Account = {
     id: existing.id,
-    title: incoming.title,
+    title: mergeTitle(existing, incoming),
     username: incoming.username,
     password: incoming.password,
     urls,
@@ -92,7 +117,7 @@ function accountsEqual(a: Account, b: Account): boolean {
 }
 
 function sameImportedContent(incoming: ImportedAccount, existing: Account, provider: VaultProvider): boolean {
-  if (incoming.title !== existing.title) return false;
+  if (incoming.title.trim().toLowerCase() !== existing.title.trim().toLowerCase()) return false;
   if (incoming.username !== existing.username) return false;
   if (incoming.password !== existing.password) return false;
   if (!arrayEqual(incoming.urls, existing.urls)) return false;
@@ -105,9 +130,13 @@ function sameImportedContent(incoming: ImportedAccount, existing: Account, provi
 
 /**
  * Parses provider text and plans how it merges into the existing vault without
- * touching storage. Matching key: derived primary site + lowercased username +
- * lowercased title; same key updates in place, identical rows count as
- * unchanged, and different titles at the same site/username stay separate.
+ * touching storage. Accounts are grouped by derived primary site + lowercased
+ * username. Within that identity group the planner picks an existing account
+ * by exact content, then same title, then same TOTP secret, then same non-empty
+ * password; a single remaining candidate is also updated when either title
+ * looks auto-generated (browser/domain fallback title). Accounts sharing
+ * site+username but with distinct human titles and distinct credentials stay
+ * separate. URLs are canonicalized to their origin.
  */
 export function buildImportPreview(options: ImportPreviewOptions): ImportPreview {
   const parsed = options.provider.parse(options.text);
@@ -141,14 +170,14 @@ export function buildImportPreview(options: ImportPreviewOptions): ImportPreview
   const generateId = options.generateId ?? (() => 'acct-' + globalThis.crypto.randomUUID());
   const accounts: Account[] = [...options.existingVault.accounts];
   const usedIds = new Set(accounts.map((account) => account.id));
-  const existingByKey = new Map<string, number[]>();
+  const existingByIdentity = new Map<string, number[]>();
   accounts.forEach((account, index) => {
-    const key = matchKey(account);
-    const list = existingByKey.get(key);
+    const key = identityKey(account);
+    const list = existingByIdentity.get(key);
     if (list) list.push(index);
-    else existingByKey.set(key, [index]);
+    else existingByIdentity.set(key, [index]);
   });
-  const batchByKey = new Map<string, number[]>();
+  const batchByIdentity = new Map<string, number[]>();
   const addedIds = new Set<string>();
   const updatedIds = new Set<string>();
   const addedTitles: string[] = [];
@@ -157,23 +186,39 @@ export function buildImportPreview(options: ImportPreviewOptions): ImportPreview
   let blockedReason: string | null = null;
 
   try {
-    for (const incoming of parsed.accounts) {
-      const key = matchKey(incoming);
-      const existingIndices = existingByKey.get(key) ?? [];
-      // Exact/unchanged match among existing accounts with the same key.
-      const exactExisting = existingIndices.find((index) => sameImportedContent(incoming, accounts[index]!, options.provider));
-      if (exactExisting !== undefined) {
+    for (const rawIncoming of parsed.accounts) {
+      const incoming = normalizeIncoming(rawIncoming);
+      const identity = identityKey(incoming);
+      const existingIndices = existingByIdentity.get(identity) ?? [];
+      const normalizedTitle = incoming.title.trim().toLowerCase();
+
+      // 1. Exact content match anywhere in the identity group -> unchanged.
+      if (existingIndices.some((index) => sameImportedContent(incoming, accounts[index]!, options.provider))) {
         unchanged += 1;
         continue;
       }
-      if (existingIndices.length > 0) {
-        const index = existingIndices[0]!;
-        const existing = accounts[index]!;
+
+      // 2. Pick which account in the identity group this row refers to.
+      let matchIndex: number | undefined;
+      matchIndex = existingIndices.find((index) => accounts[index]!.title.trim().toLowerCase() === normalizedTitle);
+      if (matchIndex === undefined) {
+        matchIndex = existingIndices.find((index) => incoming.totp && accounts[index]!.totp && totpEqual(incoming.totp, accounts[index]!.totp));
+      }
+      if (matchIndex === undefined && incoming.password !== '') {
+        matchIndex = existingIndices.find((index) => accounts[index]!.password === incoming.password);
+      }
+      if (matchIndex === undefined && existingIndices.length === 1) {
+        const existing = accounts[existingIndices[0]!]!;
+        if (isGenericTitle(incoming) || isGenericTitle(existing)) matchIndex = existingIndices[0];
+      }
+
+      if (matchIndex !== undefined) {
+        const existing = accounts[matchIndex]!;
         const merged = mergeAccount(existing, incoming, options.provider);
         if (accountsEqual(merged, existing)) {
           unchanged += 1;
         } else {
-          accounts[index] = merged;
+          accounts[matchIndex] = merged;
           if (!updatedIds.has(merged.id)) {
             updatedIds.add(merged.id);
             updatedTitles.push(merged.title);
@@ -181,7 +226,10 @@ export function buildImportPreview(options: ImportPreviewOptions): ImportPreview
         }
         continue;
       }
-      const batchIndices = batchByKey.get(key) ?? [];
+
+      // 3. No existing match: dedupe identical rows inside this batch, otherwise
+      // keep a new separate account (e.g. same site+username, different title).
+      const batchIndices = batchByIdentity.get(identity) ?? [];
       const duplicateInBatch = batchIndices.some((index) => sameImportedContent(incoming, accounts[index]!, options.provider));
       if (duplicateInBatch) {
         unchanged += 1;
@@ -208,9 +256,9 @@ export function buildImportPreview(options: ImportPreviewOptions): ImportPreview
       accounts.push(account);
       addedIds.add(id);
       addedTitles.push(account.title);
-      const list = batchByKey.get(key);
+      const list = batchByIdentity.get(identity);
       if (list) list.push(nextIndex);
-      else batchByKey.set(key, [nextIndex]);
+      else batchByIdentity.set(identity, [nextIndex]);
     }
   } catch (error) {
     blockedReason = error instanceof Error ? error.message : '合并导入内容时出错。';

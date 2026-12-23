@@ -37,7 +37,7 @@ interface Vault { schemaVersion: 3; accounts: Account[] }
 interface Account {
   id: string; title: string; username: string; password: string;
   totp?: { secret: string; algorithm: 'SHA1'|'SHA256'|'SHA512'; digits: number; period: number; issuer?: string; account?: string };
-  urls: string[]; notes?: string; tags?: string[];
+  urls: string[]; notes?: string; tags?: string[]; // urls are canonical origins (scheme+host+port)
 }
 ```
 
@@ -53,6 +53,9 @@ conflict fields. Storage is plaintext in IndexedDB `crypt-local`; a legacy
 - `hostCovers(scope, pageHost)`: usable scope (not a public suffix) and either
   exact host or a subdomain of the scope; IP literals match exactly.
 - `accountCoversHost` = any derived host covers the page host.
+- Valid URLs are canonicalized to their origin (userinfo, path, query and fragment
+  dropped; scheme, host and non-default port kept) and deduplicated; path-only
+  variants therefore never create duplicate URLs or accounts.
 - `primarySiteKey`: registrable domain of the first usable host; localhost/
   single-label/IP host as-is; otherwise `null` (无站点). Groups sort
   alphabetically, ungrouped last.
@@ -78,12 +81,18 @@ format must preserve on update:
 - CSV exports are for interoperability; Crypt backup JSON is the lossless backup.
 
 Import preview is pure (`src/core/import/planner.ts`) and never writes storage.
-Matching key: derived primary site + lowercased username + lowercased title.
-Identical content counts as 未变化; same key with changed content updates in
-place (preserving id, extra URLs, and tags/TOTP a format cannot express); same
-site+username with a different title stays a separate account. Duplicate rows
-inside one batch dedupe when identical and stay separate when they differ. New
-Crypt backup ids are kept unless they collide, otherwise a fresh id is generated.
+Dedupe identity: derived primary site + lowercased username. Within an identity
+group, the planner picks an account by exact content (unchanged), same title,
+same TOTP secret, same non-empty password, or — when exactly one candidate
+remains — either title being auto-generated from host/username/domain (browser
+fallback titles). Matching accounts update in place preserving id, extra URLs
+and tags/TOTP a format cannot express; human title is preferred over generic
+title, otherwise existing title is kept stable across sources. Distinct
+human-titled accounts with different credentials at the same site+username stay
+separate. URLs are normalized to origins first (deduped, path dropped), so
+path-only variants never cause updates/duplicates. Duplicate rows inside one
+batch dedupe when identical and stay separate when they differ. New Crypt
+backup ids are kept unless they collide, otherwise a fresh id is generated.
 Errors block commit; zero added/updated is a blocked no-op. Validation of the
 resulting Vault v3 happens before any commit.
 

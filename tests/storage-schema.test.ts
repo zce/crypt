@@ -7,6 +7,7 @@ import {
   createEmptyVault,
   groupAccountsBySite,
   hostCovers,
+  normalizeAccountUrl,
   primarySiteKey,
   SchemaError,
   validateVault,
@@ -71,7 +72,7 @@ describe('storage schema v3 (accounts-first, urls-derived scope)', () => {
       title: 'Example Shop Personal',
       username: 'alice@example.com',
       password: '  spaced password  ',
-      urls: ['https://shop.example.co.uk/account'],
+      urls: ['https://shop.example.co.uk'],
       tags: ['personal'],
       totp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
     });
@@ -101,8 +102,8 @@ describe('storage schema v3 (accounts-first, urls-derived scope)', () => {
     expect(() => validateVault(emptyUrl)).toThrow(/non-empty/);
 
     const duplicateUrls = cloneExample();
-    duplicateUrls.accounts[0]!.urls = ['https://shop.example.co.uk/account', '  https://shop.example.co.uk/account  '];
-    expect(() => validateVault(duplicateUrls)).toThrow(/duplicate entry/);
+    duplicateUrls.accounts[0]!.urls = ['https://shop.example.co.uk/account', '  https://shop.example.co.uk/other?x=1#frag  '];
+    expect(validateVault(duplicateUrls).accounts[0]!.urls).toEqual(['https://shop.example.co.uk']);
 
     const duplicateTags = cloneExample();
     duplicateTags.accounts[0]!.tags = ['work', ' work '];
@@ -123,7 +124,7 @@ describe('storage schema v3 (accounts-first, urls-derived scope)', () => {
     expect(otpOnly.username).toBe('');
     expect(otpOnly.password).toBe('');
     expect(otpOnly.totp?.secret).toBe('JBSWY3DPEHPK3PXP');
-    expect(otpOnly.urls).toEqual(['https://otp.example/verify']);
+    expect(otpOnly.urls).toEqual(['https://otp.example']);
   });
 
   it('allows duplicate usernames/titles and duplicate URLs across different accounts', () => {
@@ -223,6 +224,35 @@ describe('derived site grouping', () => {
     expect(groupAccountsBySite(vault.accounts).some((group) => group.label === 'sso.example.net')).toBe(false);
     // URL order matters: putting the sso.example.net URL first moves the account to example.net for grouping.
     expect(primarySiteKey({ urls: ['https://sso.example.net/auth', 'https://example.com/login'] })).toBe('example.net');
+  });
+
+  it('canonicalizes valid URLs to their origin and dedupes path-only variants', () => {
+    const vault = validateVault({
+      schemaVersion: 3,
+      accounts: [
+        {
+          id: 'urls',
+          title: 'URLs',
+          username: 'u',
+          password: 'p',
+          urls: [
+            '  https://Example.com:443/account?x=1#frag ',
+            'https://user:pass@example.com/other',
+            'http://localhost:3000/login',
+            'https://example.com:8443/a/b',
+            'not a url',
+          ],
+        },
+      ],
+    });
+    expect(vault.accounts[0]!.urls).toEqual([
+      'https://example.com',
+      'http://localhost:3000',
+      'https://example.com:8443',
+      'not a url',
+    ]);
+    expect(normalizeAccountUrl('example.com/very/deep/login?x=1')).toBe('https://example.com');
+    expect(normalizeAccountUrl('   ')).toBe('');
   });
 
   it('uses exact hosts as group keys for localhost/IP and keeps URL-less accounts ungrouped', () => {

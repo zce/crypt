@@ -62,7 +62,7 @@ describe('Apple Passwords CSV provider', () => {
     const mail = result.accounts.find((account) => account.title === 'Example Mail')!;
     expect(mail.username).toBe('alice@example.com');
     expect(mail.password).toBe('synthetic-apple-mail-1');
-    expect(mail.urls).toEqual(['https://mail.example.com/login']);
+    expect(mail.urls).toEqual(['https://mail.example.com']);
     expect(mail.notes).toContain('Recovery codes are stored offline.');
     expect(mail.totp?.secret).toBe('JBSWY3DPEHPK3PXP');
     expect(mail.totp?.issuer).toBe('Example Mail');
@@ -119,11 +119,11 @@ describe('Apple Passwords CSV provider', () => {
     expect(table.rawHeaders).toEqual(['Title', 'URL', 'Username', 'Password', 'Notes', 'OTPAUTH']);
     expect(table.records).toHaveLength(2);
     const shop = table.records.find((record) => record.values.title === 'Comma, "Quote" Shop')!;
-    expect(shop.values.url).toBe('https://example.com/login');
+    expect(shop.values.url).toBe('https://example.com');
     expect(shop.values.username).toBe('user,name');
     expect(shop.values.password).toBe('p@ss,"word"\nline2');
     expect(shop.values.notes).toContain('line1, with comma\nline2 "quoted"');
-    expect(shop.values.notes).toContain('Other URLs:\nhttps://sso.example.net/auth');
+    expect(shop.values.notes).toContain('Other URLs:\nhttps://sso.example.net');
     expect(parseOtpAuthUri(shop.values.otpauth!)).toEqual({
       secret: 'JBSWY3DPEHPK3PXP',
       algorithm: 'SHA256',
@@ -159,8 +159,8 @@ describe('Apple Passwords CSV provider', () => {
       }
     }
     const sso = parsed.accounts.find((account) => account.title === 'Example SSO')!;
-    expect(sso.urls).toEqual(['https://example.com/login']);
-    expect(sso.notes).toContain('Other URLs:\nhttps://sso.example.net/auth');
+    expect(sso.urls).toEqual(['https://example.com']);
+    expect(sso.notes).toContain('Other URLs:\nhttps://sso.example.net');
   });
 });
 
@@ -173,7 +173,7 @@ describe('Chrome / Edge CSV provider', () => {
     const mail = result.accounts.find((account) => account.title === 'Example Mail')!;
     expect(mail.username).toBe('alice@example.com');
     expect(mail.password).toBe('synthetic-chrome-mail');
-    expect(mail.urls).toEqual(['https://mail.example.com/login']);
+    expect(mail.urls).toEqual(['https://mail.example.com']);
     expect(mail.notes).toBe('Primary mail account.');
     expect(mail.totp).toBeUndefined();
     const forum = result.accounts.find((account) => account.title === 'Example Forum')!;
@@ -190,8 +190,8 @@ describe('Chrome / Edge CSV provider', () => {
     expect(table.errors).toEqual([]);
     expect(table.rawHeaders).toEqual(['name', 'url', 'username', 'password', 'note']);
     const shop = table.records.find((record) => record.values.name === 'Comma, "Quote" Shop')!;
-    expect(shop.values.url).toBe('https://example.com/login');
-    expect(shop.values.note).toContain('Other URLs:\nhttps://sso.example.net/auth');
+    expect(shop.values.url).toBe('https://example.com');
+    expect(shop.values.note).toContain('Other URLs:\nhttps://sso.example.net');
     expect(shop.values).not.toHaveProperty('otpauth');
     const reparsed = chromeProvider.parse(csv);
     expect(reparsed.errors).toEqual([]);
@@ -231,8 +231,8 @@ describe('Crypt backup JSON provider', () => {
     const parsed = JSON.parse(text) as { vault: Vault };
     expect(parsed.vault.accounts).toHaveLength(10);
     expect(parsed.vault.accounts.find((account) => account.id === 'acct-sso')?.urls).toEqual([
-      'https://example.com/login',
-      'https://sso.example.net/auth',
+      'https://example.com',
+      'https://sso.example.net',
     ]);
     expect(parsed.vault.accounts.find((account) => account.id === 'acct-sso')?.tags).toEqual(['work']);
     expect(parsed.vault.accounts.find((account) => account.id === 'acct-otp-only')?.totp?.secret).toBe('JBSWY3DPEHPK3PXP');

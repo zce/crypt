@@ -68,7 +68,7 @@ describe('import planner (schema v3 accounts)', () => {
     expect(mail.password).toBe('synthetic-apple-mail-1');
     expect(mail.totp?.secret).toBe('JBSWY3DPEHPK3PXP');
     expect(mail.tags).toEqual(['personal']);
-    expect(mail.urls).toEqual(['https://mail.example.com/login', 'https://webmail.example.com/']);
+    expect(mail.urls).toEqual(['https://mail.example.com', 'https://webmail.example.com']);
     expect(mail.notes).toContain('Recovery codes are stored offline.');
   });
 
@@ -133,7 +133,7 @@ describe('import planner (schema v3 accounts)', () => {
     expect(mergePlan.added).toBe(9);
     const sso = mergePlan.nextVault!.accounts.find((account) => account.id === 'acct-sso')!;
     expect(sso.password).toBe(exampleVault.accounts.find((account) => account.id === 'acct-sso')!.password);
-    expect(sso.urls).toEqual(['https://example.com/login', 'https://sso.example.net/auth']);
+    expect(sso.urls).toEqual(['https://example.com', 'https://sso.example.net']);
     expect(sso.tags).toEqual(['work']);
   });
 
@@ -159,6 +159,77 @@ describe('import planner (schema v3 accounts)', () => {
     expect(importedMail.id.startsWith('new-')).toBe(true);
     expect(plan.nextVault!.accounts.filter((account) => account.id === 'acct-mail')).toHaveLength(1);
     expect(plan.nextVault!.accounts.find((account) => account.id === 'acct-mail')?.title).toBe('Other Mail');
+  });
+
+  it('dedupes by site + username across sources even when human titles differ and password/TOTP match', () => {
+    const existing: Vault = validateVault({
+      schemaVersion: 3,
+      accounts: [
+        {
+          id: 'mail-1',
+          title: 'Example Mail',
+          username: 'alice@example.com',
+          password: 'shared-pass',
+          urls: ['https://mail.example.com'],
+          tags: ['personal'],
+          totp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30, issuer: 'Example Mail' },
+        },
+      ],
+    });
+    const csv = 'Title,URL,Username,Password,Notes,OTPAUTH\nExample Mail Account,https://mail.example.com/inbox?ref=import,alice@example.com,shared-pass,"Updated via Apple",otpauth://totp/Example%20Mail:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Mail&algorithm=SHA1&digits=6&period=30\n';
+    const plan = preview(csv, appleProvider, existing, ids());
+    expect(plan.added).toBe(0);
+    expect(plan.updated).toBe(1);
+    expect(plan.nextVault!.accounts).toHaveLength(1);
+    const mail = plan.nextVault!.accounts[0]!;
+    expect(mail.id).toBe('mail-1');
+    expect(mail.title).toBe('Example Mail');
+    expect(mail.notes).toBe('Updated via Apple');
+    expect(mail.urls).toEqual(['https://mail.example.com']);
+    expect(mail.tags).toEqual(['personal']);
+  });
+
+  it('updates a single existing account from a Chrome generic host title even when the password changed', () => {
+    const existing: Vault = validateVault({
+      schemaVersion: 3,
+      accounts: [
+        {
+          id: 'mail-1',
+          title: 'Example Mail',
+          username: 'alice@example.com',
+          password: 'old-pass',
+          urls: ['https://mail.example.com'],
+          tags: ['personal'],
+          totp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        },
+      ],
+    });
+    const csv = 'name,url,username,password,note\nmail.example.com,https://mail.example.com/login?next=inbox,alice@example.com,new-pass,From Chrome\n';
+    const plan = preview(csv, chromeProvider, existing, ids());
+    expect(plan.added).toBe(0);
+    expect(plan.updated).toBe(1);
+    const mail = plan.nextVault!.accounts[0]!;
+    expect(mail.id).toBe('mail-1');
+    expect(mail.title).toBe('Example Mail');
+    expect(mail.password).toBe('new-pass');
+    expect(mail.notes).toBe('From Chrome');
+    expect(mail.totp?.secret).toBe('JBSWY3DPEHPK3PXP');
+    expect(mail.tags).toEqual(['personal']);
+    expect(mail.urls).toEqual(['https://mail.example.com']);
+  });
+
+  it('adopts a human Apple title when the existing account only has a generic host title', () => {
+    const existing: Vault = validateVault({
+      schemaVersion: 3,
+      accounts: [{ id: 'mail-1', title: 'mail.example.com', username: 'alice@example.com', password: 'old-pass', urls: ['https://mail.example.com'] }],
+    });
+    const csv = 'Title,URL,Username,Password,Notes,OTPAUTH\nExample Mail,https://mail.example.com/login,alice@example.com,new-pass,,\n';
+    const plan = preview(csv, appleProvider, existing, ids());
+    expect(plan.added).toBe(0);
+    expect(plan.updated).toBe(1);
+    expect(plan.nextVault!.accounts).toHaveLength(1);
+    expect(plan.nextVault!.accounts[0]!.title).toBe('Example Mail');
+    expect(plan.nextVault!.accounts[0]!.urls).toEqual(['https://mail.example.com']);
   });
 
   it('blocks previews with provider errors or no rows and never returns a next vault', () => {

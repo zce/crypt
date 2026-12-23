@@ -106,7 +106,7 @@
             "minLength": 1
           },
           "uniqueItems": true,
-          "description": "Login URLs, primary first. May be empty. The single source for derived host scopes and derived site grouping; hosts are not stored separately."
+          "description": "Canonical login origins (scheme + host + optional non-default port; no path/query/fragment), primary first. May be empty. The single source for derived host scopes and derived site grouping; hosts are not stored separately."
         },
         "notes": {
           "type": "string"

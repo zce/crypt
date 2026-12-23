@@ -13,6 +13,7 @@ import {
   readColumn,
   serializeCsv,
 } from './shared';
+import { normalizeAccountUrl } from '../schema';
 import type { Account, Vault } from '../schema';
 
 const HEADERS = ['Title', 'URL', 'Username', 'Password', 'Notes', 'OTPAUTH'] as const;
@@ -71,7 +72,7 @@ function parse(input: string): ProviderParseResult {
       skipped += 1;
       continue;
     }
-    const urls = rawUrl.trim() ? [rawUrl.trim()] : [];
+    const urls = rawUrl.trim() ? [normalizeAccountUrl(rawUrl)] : [];
     const username = rawUsername.trim();
     const parsedOtp = parseOtpAuthWarning(rawOtpAuth, row);
     if (parsedOtp.warning) warnings.push(parsedOtp.warning);

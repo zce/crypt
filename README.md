@@ -34,10 +34,15 @@ English.
     revisited later).
 - **Import planner with preview.** Auto-detects or lets you pick the format,
   parses locally, shows 新增 / 更新 / 未变化 / 跳过 counts, titles and warnings,
-  and writes only after confirmation. Matching key is derived primary site +
-  lowercased username + lowercased title: identical rows are unchanged, matching
-  rows update in place (id, extra URLs and tags/TOTP where the format cannot
-  express them are preserved), different titles at the same site stay separate.
+  and writes only after confirmation. Dedupe identity is derived primary site +
+  lowercased username; within that group the planner picks an account by exact
+  content, same title, same TOTP secret, same non-empty password, or a single
+  remaining candidate when either title is auto-generated from host/username.
+  Matching rows update in place (id, extra URLs, and tags/TOTP the format cannot
+  express are preserved); human-titled accounts with different credentials at the
+  same site/username stay separate. URLs are canonicalized to their origin
+  (path/query/fragment stripped, deduped) on import and validation, so `/login`
+  and `/account` on the same host never create duplicates.
 - **Minimal in-page autofill, native browser UI.** Strict host matching from
   saved URLs:
   - one matching account → silent fill (username, password, fresh TOTP) with
@@ -97,6 +102,8 @@ is committed.
 - The old encrypted 0.1 database (`crypt`) remains unread.
 - The extension now declares `clipboardRead`; reload the extension in
   `helium://extensions` after building so the permission takes effect.
+- Stored URLs are canonicalized to origins when read (path/query/fragment removed,
+  duplicates collapsed) and persisted back on the first normalized read.
 - Proton CSV import is removed in 0.3.0.
 
 ## Using Crypt
@@ -198,14 +205,18 @@ interface Account {
     issuer?: string;
     account?: string;
   };
-  urls: string[];        // primary first; sole source of host scope + grouping
+  urls: string[];        // canonical origins (scheme+host+port), primary first; sole source of host scope + grouping
   notes?: string;
   tags?: string[];
 }
 ```
 
 Stored plainly in IndexedDB `crypt-local` → store `vault` → key `data`.
-Validation rejects unknown fields, duplicate ids/URLs/tags and normalizes TOTP.
+Validation rejects unknown fields, duplicate ids/tags, normalizes TOTP and
+canonicalizes URLs to origins (`https://example.com/login` → `https://example.com`,
+userinfo/path/query/fragment dropped, non-default ports kept); path-only URL
+duplicates collapse in first-seen order and unparseable URLs stay trimmed as
+reference only.
 Derived host scope and site grouping live in `src/core/schema.ts`
 (`accountHosts`, `hostCovers`, `accountCoversHost`, `primarySiteKey`,
 `groupAccountsBySite`) using the offline Public Suffix List.
@@ -313,16 +324,18 @@ crypt/
 
 ```bash
 npm test
-# 10 test files, 120 tests, all passing (no browser required)
+# 10 test files, 124 tests, all passing (no browser required)
 ```
 
 - `tests/providers.test.ts`: registry/detection; Apple, Chrome and Crypt
   import/export, warnings/errors without secret leakage, RFC 4180 output,
   round-trips and invalid backup rejection.
-- `tests/import-planner.test.ts`: add/update/unchanged/skip planning, id and
-  tag/TOTP preservation rules, batch duplicates, Crypt restore and no-op blocking.
+- `tests/import-planner.test.ts`: add/update/unchanged/skip planning, site+username
+  dedupe across differing titles/generic browser titles, id/tag/TOTP preservation,
+  batch duplicates, Crypt restore and no-op blocking.
 - `tests/storage-schema.test.ts`: JSON Schema/Ajv agreement, v3 validation,
-  normalization, derived host scope and grouping.
+  normalization (including origin-only URL canonicalization/dedupe), derived host
+  scope and grouping.
 - `tests/storage-v3.test.ts`: legacy 0.2.x payload migration.
 - `tests/autofill.test.ts`: strict host-scope matching, PSL/IP/localhost
   boundaries, multi-URL coverage and ordering.
@@ -342,8 +355,9 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
 
 - **Production panel flow — 35 browser checks passed:** empty production state
   (no prototype reset), Apple CSV import preview → 5 accounts persisted as v3 in
-  IndexedDB and grouped by derived site, reload persistence, edit (tag/note/second
-  URL/password reveal) saved to IndexedDB, Chrome CSV merge (3 updated; TOTP,
+  IndexedDB and grouped by derived site (imported URLs canonicalized to origins),
+  reload persistence, edit (tag/note/second origin URL/password reveal) saved to
+  IndexedDB, Chrome CSV merge (3 updated; TOTP,
   tags and extra URLs preserved), exports for Crypt JSON/Apple CSV/Chrome CSV
   (filenames, content, lossy notes), modified Crypt backup import (1 added, 5
   unchanged, id/tags preserved), no-op re-import blocked, unknown CSV/manual

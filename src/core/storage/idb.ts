@@ -42,7 +42,10 @@ export async function readStoredVault(): Promise<Vault> {
     await writeStoredVault(migrated);
     return migrated;
   }
-  return validateVault(raw);
+  const vault = validateVault(raw);
+  // Persist canonical normalization (e.g. origin-only URLs) once.
+  if (JSON.stringify(vault) !== JSON.stringify(raw)) await writeStoredVault(vault);
+  return vault;
 }
 
 async function readStoredVaultRaw(): Promise<unknown> {

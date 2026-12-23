@@ -1,3 +1,4 @@
+import { normalizeAccountUrl } from '../schema';
 import type { Account, Vault } from '../schema';
 import type { ImportedAccount, ProviderIssue, ProviderParseResult, VaultProvider } from './types';
 import {
@@ -61,7 +62,7 @@ function parse(input: string): ProviderParseResult {
       skipped += 1;
       continue;
     }
-    const urls = rawUrl.trim() ? [rawUrl.trim()] : [];
+    const urls = rawUrl.trim() ? [normalizeAccountUrl(rawUrl)] : [];
     const username = rawUsername.trim();
     warnings.push(...invalidUrlWarnings(urls, row));
     const account: ImportedAccount = {

@@ -15,7 +15,7 @@
         "account": "alice@example.com"
       },
       "urls": [
-        "https://shop.example.co.uk/account"
+        "https://shop.example.co.uk"
       ],
       "tags": [
         "personal"
@@ -34,7 +34,7 @@
         "issuer": "Example Shop"
       },
       "urls": [
-        "https://shop.example.co.uk/account"
+        "https://shop.example.co.uk"
       ],
       "notes": "Same username as the personal account; different password and TOTP parameters.",
       "tags": [
@@ -55,7 +55,7 @@
         "account": "alice@example.com"
       },
       "urls": [
-        "https://mail.example.com/login"
+        "https://mail.example.com"
       ]
     },
     {
@@ -64,8 +64,8 @@
       "username": "alice",
       "password": "synthetic-sso-pass",
       "urls": [
-        "https://example.com/login",
-        "https://sso.example.net/auth"
+        "https://example.com",
+        "https://sso.example.net"
       ],
       "notes": "One login used across example.com (including subdomains) and a second registrable domain, sso.example.net.",
       "tags": [
@@ -85,7 +85,7 @@
         "issuer": "Example Forum"
       },
       "urls": [
-        "https://forum.example.org/login"
+        "https://forum.example.org"
       ]
     },
     {
@@ -94,7 +94,7 @@
       "username": "alice-old@example.org",
       "password": "synthetic-forum-old-pass",
       "urls": [
-        "https://forum.example.org/login"
+        "https://forum.example.org"
       ]
     },
     {
@@ -103,7 +103,7 @@
       "username": "octocat",
       "password": "synthetic-github-pass",
       "urls": [
-        "https://github.com/login"
+        "https://github.com"
       ],
       "notes": "Proton-style account with a distinct username. Proton's separate email is folded into username only when username is empty (import rule, not a stored field).",
       "tags": [
@@ -117,7 +117,7 @@
       "username": "alice",
       "password": "synthetic-pages-pass",
       "urls": [
-        "https://alice.github.io/login"
+        "https://alice.github.io"
       ]
     },
     {
@@ -133,7 +133,7 @@
         "issuer": "OTP Only"
       },
       "urls": [
-        "https://otp.example/verify"
+        "https://otp.example"
       ],
       "notes": "TOTP-only account: username and password are empty."
     },
