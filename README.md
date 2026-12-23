@@ -36,16 +36,16 @@ fixtures, commit messages and this README are in English.
 
 ---
 
-## Design prototype: Schema v1 and fill model (in review)
+## Design prototype: storage model v2 (in review)
 
-Before changing import again, the next internal model is being prototyped separately:
+Before changing import or autofill policy, the storage model is being prototyped separately (FillPolicy and import are intentionally deferred):
 
-- **Design document**: [`docs/PROTOTYPE.md`](docs/PROTOTYPE.md) — Site/Account/FillPolicy schema, capability filtering, full fill-decision priority table, worked examples and open questions.
-- **Contract files**: `schema/vault.schema.json` (JSON Schema draft 2020-12), `fixtures/vault.example.json`, `src/prototype/schema.ts`, `src/prototype/fill-engine.ts`.
-- **Interactive page**: run `npm run prototype` and open `http://127.0.0.1:4173/prototype.html` (or after `npm run build`, open `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`). It lets you edit per-site fill policy/default account, simulate page inputs and username hints, and see the resulting `fill / choose / none` decision and write plan.
-- **Scope**: the prototype is additive. The 0.2.1 panel, import pipeline and content script below are unchanged; import will be redesigned against this schema after the model and fill policy are agreed.
+- **Design document**: [`docs/PROTOTYPE.md`](docs/PROTOTYPE.md) — user stories → storage decisions, Account/Vault schema v2, host-scope semantics, derived grouping, industry standards landscape (FIDO CXF/CXP, PSL, RFC 6238/4226, KeePass KDBX) and open questions.
+- **Contract files**: `schema/vault.schema.json` (JSON Schema draft 2020-12, `schemaVersion: 2`), `fixtures/vault.example.json`, `src/prototype/schema.ts`.
+- **Interactive page**: run `npm run prototype` and open `http://127.0.0.1:4173/prototype.html` (or after `npm run build`, open `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`). It shows seven real user stories, the 10-account example vault grouped by derived site (toggle to raw stored account order), and the raw Vault JSON.
+- **Scope**: additive prototype. The 0.2.1 panel, import pipeline and content script below are unchanged.
 
-Core prototype idea: a `Vault` contains `sites` grouped by registrable domain; each `Site` owns a `fill` policy (`auto | choose | off` + optional default account) and one or more `accounts` (same username allowed, no stored "conflict" concept); import provenance/history is intentionally excluded from the stored model.
+Core storage idea: `Vault { schemaVersion: 2, accounts: Account[] }` — accounts are the primary records; site grouping is a derived view from the primary host's registrable domain; each account stores its own `hosts[]` match scope (primary first) and reference `urls[]`. Account fields: `id, title, username, email?, password, totp?, urls[], hosts[], notes?, tags?`. Import provenance/history, "conflict" flags and FillPolicy are not stored in this schema.
 
 ---
 
@@ -559,13 +559,13 @@ node scripts/generate-icons.mjs   # regenerate public/icons/*.png
 ```text
 crypt/
 ├── fixtures/                    # synthetic Apple/Proton CSVs + vault.example.json
-├── schema/vault.schema.json     # prototype Vault v1 JSON Schema
+├── schema/vault.schema.json     # prototype Vault v2 JSON Schema (accounts-first)
 ├── docs/PROTOTYPE.md            # schema + fill model design doc / open questions
 ├── public/
 │   ├── manifest.json            # MV3, full-page action, content script, stable key
 │   └── icons/
 ├── panel.html                   # full-page management panel entry
-├── prototype.html               # design prototype page (schema + fill simulator)
+├── prototype.html               # design prototype page (user stories + derived grouping + JSON)
 ├── scripts/                     # extension-id, PSL refresh, icon generator
 ├── src/
 │   ├── background.ts            # action -> panel tab; credential/OTP replies
@@ -583,7 +583,7 @@ crypt/
 │   │   ├── import/              # normalize, batch dedupe, reconcile, preview
 │   │   └── storage/idb.ts       # plaintext local vault (crypt-local)
 │   ├── panel/                   # main.ts, dom.ts, styles.css (Chinese UI)
-│   └── prototype/               # schema.ts, fill-engine.ts, main.ts, styles.css (design prototype)
+│   └── prototype/               # schema.ts, main.ts, styles.css (storage design prototype)
 ├── tests/                       # Vitest unit tests
 ├── THIRD_PARTY_NOTICES.md       # PSL MPL-2.0 notice
 ├── package.json, tsconfig.json, vite.config.ts, vitest.config.ts
@@ -594,7 +594,7 @@ crypt/
 
 ```bash
 npm run test
-# 11 test files, 131 tests, all passing (no browser required)
+# 10 test files, 119 tests, all passing (no browser required)
 ```
 
 - `tests/csv.test.ts`: RFC 4180 quotes, commas, escaped quotes, multi-line notes,
@@ -620,14 +620,12 @@ npm run test
   non-secret payload shape.
 - `tests/group.test.ts`: grouping by primary registrable domain, multiple
   accounts/subdomains under one domain, domainless records last, empty vault.
-- `tests/prototype-schema.test.ts`: JSON Schema + Ajv agreement on the example
-  vault, run-time normalization, uniqueness/default-account/domain invariants,
-  registrable-domain rules, ungrouped-site constraints, hostname → site matching
-  and PSL/local-host boundaries.
-- `tests/fill-engine.test.ts`: capability filtering, fill-plan construction,
-  every fill-decision code (single/default/hint/ambiguous/unknown/explicit/choose/
-  off/empty), explicit-choice precedence and stale/ineligible choice fallback,
-  `resolveForHost` end-to-end.
+- `tests/storage-schema.test.ts`: JSON Schema + Ajv agreement on the v2 example
+  vault, rejection of the old sites/schemaVersion-1 shape, normalization, unique
+  ids, required arrays, host-scope normalization and public-suffix rejection,
+  TOTP-only accounts, duplicate-username allowance, host-scope coverage semantics,
+  and derived site grouping (multi-host primary grouping, localhost/IP, URL-only
+  ungrouped).
 - `tests/vault.test.ts`: payload validation/normalization, import history cap,
   blocked preview rejection.
 - `tests/manifest.test.ts`: MV3 contract, full-page action (no popup), options
@@ -688,12 +686,13 @@ credentials). All 77 browser checks passed:
 - No page exceptions, no console errors, and no requests beyond local test pages
   and extension assets.
 
-The separate prototype page was loaded from `dist/` in the same Helium build and
-verified with 17 browser checks: initial default-account fill, masked/revealed
-plan values, live TOTP row, policy editing and JSON view updates, chooser
-candidate click → explicit selection, `choose` mode with one account, single-mail
-fill with TOTP, unknown username chooser, OTP-only capability filtering, no match
-and `off` policy, with no page errors or external requests.
+The separate storage prototype page was loaded from `dist/` in the same Helium
+build and verified with 14 browser checks: seven user stories + ten accounts, all
+seven derived site groups in order, two same-username accounts grouped under
+example.co.uk, the multi-host SSO account appearing once under example.com with
+primary-first host chips, Proton-style username+email, TOTP-only account,
+passwords never printed, raw-order view toggle, accounts-first JSON with no
+sites/FillPolicy, no page errors and no external requests.
 
 ### Updating offline PSL and icons
 

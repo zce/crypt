@@ -1,318 +1,299 @@
-# Crypt prototype: data schema v1 and fill model
+# Crypt prototype: storage model v2 (user-story driven)
 
-Status: **design prototype, not yet wired into the extension's import or content script**.
-The production 0.2.1 extension (panel, import, autofill) is intentionally left
-unchanged in this round. This document defines what we want to store and how
-filling should be decided before redesigning import.
+Status: **design prototype, not wired into the extension's import or content script**.
+FillPolicy and import design are intentionally out of scope for this round. The
+production 0.2.1 extension is unchanged.
 
 Files:
 
-- `schema/vault.schema.json` — JSON Schema (draft 2020-12) for Vault v1.
-- `src/prototype/schema.ts` — TypeScript types, run-time validation, normalization,
-  hostname → site matching.
-- `src/prototype/fill-engine.ts` — pure fill decision engine.
-- `fixtures/vault.example.json` — synthetic example vault used by the prototype and tests.
-- `prototype.html` + `src/prototype/` — interactive prototype page.
-- `tests/prototype-schema.test.ts`, `tests/fill-engine.test.ts` — contract tests.
+- `schema/vault.schema.json` — JSON Schema (draft 2020-12), `$id urn:crypt:vault-schema:2`.
+- `src/prototype/schema.ts` — types, validation/normalization, host-scope semantics, derived site grouping.
+- `fixtures/vault.example.json` — synthetic example vault with 10 accounts covering the stories below.
+- `prototype.html` + `src/prototype/` — storage prototype page (grouped vs raw account view + JSON).
+- `tests/storage-schema.test.ts` — JSON Schema/runtime agreement, validation, host scope, grouping.
 
 ---
 
-## 1. Design goals
+## 1. What changed from prototype v1, and why
 
-1. **Storage is independent from import.** Import sources, CSV row numbers, batch
-   ids, provider names, import histories and "conflict" flags do not live inside
-   the vault records. Import will later be a separate layer that proposes changes
-   to this model.
-2. **Site and account are different things.** A site (grouped by registrable
-   domain) can contain many accounts, including accounts that share a username.
-3. **Filling is a deterministic function** of: matched site, present inputs,
-   username-field hint, page-session account choice and the site's fill policy.
-4. **No hidden guessing.** Ambiguity resolves to a chooser, never to a random
-   password. A filled value is only written when the decision says `fill`.
-5. **Small, explicit schema.** Unknown properties are rejected; version is
-   explicit; optional fields are genuinely optional.
+Prototype v1 stored `Vault { sites: [{ domain, fill: FillPolicy, accounts }] }`.
+Two problems surfaced:
+
+1. FillPolicy was being designed together with storage. That mixed "what is a
+   credential" with "how should autofill behave".
+2. Storing accounts inside a `Site` forced every account to belong to exactly one
+   site object, and made `Site.domain` both the grouping key and the match scope.
+   Real data does not fit that cleanly: one account can have several URLs/hosts,
+   sometimes across registrable domains (SSO, service migrations), and subdomains
+   are often separate applications under the same registrable domain.
+
+Prototype v2 puts **accounts first**:
+
+- `Vault` is just `{ schemaVersion: 2, accounts: Account[] }`.
+- Site grouping is a **derived view** based on each account's primary host.
+- Each account stores its own `hosts[]` match scope (primary first) and raw `urls[]`.
+- FillPolicy, default account and chooser rules are not stored here.
 
 ---
 
-## 2. Data schema (v1)
+## 2. User stories → storage requirements
 
-```text
-Vault
-└── sites: Site[]
-    ├── id, domain, label?, fill: FillPolicy
-    └── accounts: Account[]
-        ├── id, title, username, password
-        ├── totp?: Totp
-        └── urls?, notes?, tags?
-```
+### US1 — A single login
+> My GitHub login: title, username/email, password, optional TOTP and notes.
 
-### Vault
+**Storage:** one `Account` record; `totp?`, `notes?`, `tags?` optional.
 
-| Field | Type | Notes |
-| --- | --- | --- |
-| `schemaVersion` | `1` | Const; bump on breaking changes. |
-| `sites` | `Site[]` | May be empty. Non-null site domains must be unique. |
+### US2 — Several accounts on the same site, possibly sharing a username
+> At `shop.example.co.uk` I have a personal and a work account. Both log in with
+> `alice@example.com`, but passwords and TOTP parameters differ.
 
-### Site
+**Storage:** accounts are independent records with stable `id` and `title`.
+There is no uniqueness constraint on username, password or title. "Conflict" is
+not a storage concept; duplicate/merge logic belongs to import.
 
-| Field | Type | Notes |
-| --- | --- | --- |
-| `id` | non-empty string | Unique, stable. |
-| `domain` | string \| null | **Grouping and matching unit.** A registrable domain (eTLD+1), an exact localhost/IP host, or `null` for an ungrouped site. |
-| `label` | string? | Display label. Required when `domain` is `null`; optional otherwise. |
-| `fill` | FillPolicy | Per-site autofill policy. |
-| `accounts` | Account[] | At least one account. |
+### US3 — Root domain and subdomains are different applications
+> `mail.example.com` and `forum.example.com` are both under `example.com`, but
+> credentials are not interchangeable. An account saved for `example.com` as a
+> whole should cover its subdomains.
 
-Domain rules enforced by validation:
+**Storage:** `hosts[]` records match scopes, primary first. A scope covers itself
+and its subdomains; a saved `mail.example.com` does not cover `example.com` or
+`forum.example.com`. Grouping still puts both accounts under the derived
+`example.com` group. See §4 for exact scope semantics.
 
-- `example.com`, `example.co.uk`, `alice.github.io` are valid site domains.
-- `www.example.com`, `shop.example.co.uk` are **not** (they are subdomains; they
-  belong under their registrable domain).
-- `co.uk`, `github.io` are **not** (public suffixes).
-- `localhost`, `intranet`, `192.168.1.1`, `[::1]` are valid exact-match hosts.
-- `null` means the records are kept but never matched or autofilled; such a site
-  must use `fill.mode = "off"` and carry a label (for example `无站点`).
+### US4 — One account with several URLs / across registrable domains
+> The same login works on `example.com` and the SSO host `sso.example.net`, or a
+> service moved domains.
 
-All accounts under a site are candidates on any subdomain of that domain:
-`shop.example.co.uk` → site `example.co.uk`; `sub.alice.github.io` → site
-`alice.github.io`; `bob.github.io` and `github.io` match nothing.
+**Storage:** `urls[]` keeps original URLs (primary first); `hosts[]` can contain
+several scopes (primary first). The account is stored once and grouped under the
+registrable domain of `hosts[0]`; secondary hosts/domains are shown inside the
+account. Accounts are never duplicated per URL.
 
-> This is a deliberate change from 0.2.1's stricter per-URL host matching. It
-> matches the requested "one domain group, multiple accounts" mental model.
-> The trade-off: a saved account for `mail.example.com` is also offered on
-> `forum.example.com`. See [Open questions](#7-open-questions-for-review).
+### US5 — Credentials without a URL
+> Legacy internal logins with no website, or credentials I only keep for lookup.
 
-### FillPolicy
+**Storage:** `urls: []`, `hosts: []` are valid. The account stays stored and is
+grouped under the derived `无站点` bucket; it never matches a host. A URL can also
+exist for reference while `hosts` is empty (explicitly not matched).
 
-| Field | Type | Notes |
-| --- | --- | --- |
-| `mode` | `"auto"` \| `"choose"` \| `"off"` | `auto`: fill when unambiguous, hinted or defaulted. `choose`: always ask first. `off`: never autofill. |
-| `defaultAccountId` | string \| null? | Used only by `auto` when the username hint is empty/ambiguous. Must reference an account in the same site. Must be null/omitted when `mode` is not `auto`. Normalized to `null` when omitted. |
+### US6 — TOTP-only accounts / different TOTP parameters
+> Some logins have only a verification code, or TOTP uses SHA256/8 digits/60 s.
 
-### Account
+**Storage:** `username` and `password` may be empty strings. `totp` is a separate
+typed optional object with `secret`, `algorithm`, `digits`, `period`, `issuer?`,
+`account?`.
 
-| Field | Type | Notes |
-| --- | --- | --- |
-| `id` | non-empty string | Globally unique across the vault. |
-| `title` | non-empty string | Human label; distinguishes accounts sharing a username (e.g. "Example Shop（工作）"). |
-| `username` | string | Login identifier. May be empty for TOTP-only accounts. |
-| `password` | string | May be empty for TOTP-only accounts. |
-| `totp` | Totp? | Optional TOTP configuration. |
-| `urls` | string[]? | Reference login URLs only. Does **not** drive matching or grouping. |
-| `notes` | string? | Free-form notes. |
-| `tags` | string[]? | Optional labels (e.g. work/personal); no "vault"/"folder" field in the core schema. |
+### US7 — Proton gives both username and email
+> Proton can export `username=octocat` and `email=octocat@example.com`, or only
+> one of them.
 
-There is **no conflict concept** in storage. Two accounts may share a username or
-even identical passwords; they are simply two accounts with different `id` and
-`title`. Reconciling duplicates or conflicting rows belongs to import, not to
-the stored model.
+**Storage:** `username` is the primary login identifier. `email?` is optional and
+keeps a distinct email so Proton data is not silently lost. (When a source only
+has an email, importers should put it into `username`; no duplicate `email` field.)
+How later fill logic chooses between them is deferred.
 
-### Totp
+### US8 — Notes and tags
+> Recovery notes, and marking accounts as personal/work/project.
+
+**Storage:** optional `notes` string and optional `tags` string array. There is no
+first-class "vault"/folder field in core storage; Proton vault names can map to
+tags later if useful.
+
+### US9 — Duplicate rows and import provenance
+> Apple and Proton both contain the same login; the same CSV is imported twice.
+
+**Storage:** accounts have no provider/batch/row/source fields and no import
+history. Storage accepts valid accounts as-is (unique `id` only). Import will
+later need its own bookkeeping outside the account record (or in a separate store)
+to implement merge/snapshot/delete rules.
+
+---
+
+## 3. Schema v2
 
 ```ts
-{ secret: string;              // normalized Base32, uppercase, no spaces/padding
-  algorithm: 'SHA1' | 'SHA256' | 'SHA512';
-  digits: 6 | 7 | 8;
-  period: number;              // 1..3600 seconds
-  issuer?: string;
-  account?: string }           // labels from otpauth:// (display only)
+interface Vault {
+  schemaVersion: 2;
+  accounts: Account[];
+}
+
+interface Account {
+  id: string;              // globally unique, stable
+  title: string;           // display label; required, non-empty
+  username: string;        // primary login identifier; may be ""
+  email?: string;          // optional secondary email (distinct from username)
+  password: string;        // may be ""
+  totp?: {
+    secret: string;        // normalized uppercase Base32, no spaces/padding
+    algorithm: 'SHA1' | 'SHA256' | 'SHA512';
+    digits: 6 | 7 | 8;
+    period: number;        // 1..3600 seconds
+    issuer?: string;
+    account?: string;
+  };
+  urls: string[];          // reference URLs, primary first; may be []
+  hosts: string[];         // match scopes, primary first; may be []
+  notes?: string;
+  tags?: string[];
+}
 ```
 
-Validation reuses `normalizeTotpConfig` (friendly input such as lowercase Base32
-is normalized; invalid values fail with `SchemaError`).
+Validation/normalization rules (run time, plus JSON Schema for shape):
 
-### What is intentionally not stored
+- Unknown properties are rejected; `schemaVersion` must be `2`.
+- `id` values are unique across `accounts`.
+- `title`, `id`, `email` (when present), `urls` entries, `tags` entries are trimmed
+  non-empty strings; `username` is trimmed (may become empty); `password` is kept
+  byte-for-byte (only type-checked); `notes` is kept as written.
+- `urls` entries are unique after trimming; `tags` entries unique after trimming.
+- `hosts` entries are normalized hostnames (lowercase, punycode, no trailing dot
+  or port), unique, order preserved. Public suffixes (`co.uk`, `github.io`) are
+  rejected; subdomains (`mail.example.com`), registrable domains, `localhost` and
+  IP literals are allowed. URLs are rejected in `hosts`.
+- TOTP is validated/normalized with the existing `normalizeTotpConfig`
+  (friendly case/whitespace accepted for input; invalid secrets/params rejected).
+- No uniqueness constraints on title, username, password, email or hosts across
+  accounts beyond per-account array uniqueness.
 
-- Import provider, CSV file name, batch id, row number, imported time, stats,
-  warnings, import history.
-- Import "source"/"sources"/"provenance" and conflict markers.
-- Encryption/session metadata (orthogonal to this schema; not part of the
-  prototype).
-- Derived match hosts: matching is computed from `Site.domain`.
-
-JSON Schema enforces shape/type constraints; the run-time validator additionally
-enforces global uniqueness, `defaultAccountId` references, registrable-domain
-rules and domainless-site constraints. The two are tested together using Ajv.
+Run-time checks that JSON Schema cannot express (unique ids, host normalization
+and public-suffix rejection, duplicate detection after normalization, TOTP
+normalization) are covered by `tests/storage-schema.test.ts` alongside Ajv
+validation of the JSON Schema.
 
 ---
 
-## 3. Fill model
+## 4. Host scope semantics (stored meaning, not FillPolicy)
 
-Filling is split into three explicit stages:
+`hosts[]` is the account's **match scope**, ordered primary first.
 
 ```text
-DOM detection ──► FillIntent { fields[], usernameHint? }
-                         │
-Page session ──► chosenAccountId?   ──►  resolveFill(Site, FillIntent, chosenAccountId)
-Site policy ──► FillPolicy { mode, defaultAccountId? }          │
-                                                                 ▼
-                                    FillDecision:
-                                      none   { code }
-                                      choose { code, accounts[] }  → show account chooser
-                                      fill   { code, account, plan { writes[], needsOtp } }
+scope covers pageHost  ⇔  pageHost === scope
+                       or (scope is not an IP literal and pageHost endsWith("." + scope))
 ```
 
-- **DOM detection** reports which fillable inputs are present right now and the
-  current username/email value. It does not know about accounts.
-- **FillPolicy** is per-site and decides how much autonomy to give.
-- **Page session choice** is transient (not stored in the Vault): after the user
-  clicks an account in the chooser, that account id is kept for the current page
-  session so later multi-step inputs reuse it.
-- **FillPlan** lists target values in canonical order `username`, `password`;
-  `needsOtp` tells the runtime to request a fresh TOTP code at fill time.
-
-### 3.1 Capability filtering
-
-Only accounts that can satisfy **every present field** are eligible:
-
-| Present field | Account must have |
-| --- | --- |
-| `username` | non-empty `username` |
-| `password` | non-empty `password` |
-| `otp` | `totp` configured |
-
-Examples: an OTP-only step ignores accounts without TOTP; a password step ignores
-TOTP-only accounts; a combined username+password+OTP step requires all three.
-If no account is eligible → `none` (`no_eligible_accounts`).
-
-### 3.2 Decision priority
-
-1. No fields requested → `none` (`empty_intent`).
-2. Site is ungrouped or `mode = "off"` → `none` (`site_off`).
-3. Filter to eligible accounts; zero → `none` (`no_eligible_accounts`).
-4. Page-session `chosenAccountId` is eligible → **fill it** (`explicit_selection`).
-5. `mode = "choose"` → **chooser** of all eligible accounts (`policy_choose`), even if
-   there is only one.
-6. `mode = "auto"`:
-   - `usernameHint` non-empty:
-     - matches exactly one eligible account → **fill it** (`hint_match`);
-     - matches several:
-       - default account is among them → **fill default** (`hint_ambiguous_default`);
-       - otherwise → **chooser of the matching accounts** (`hint_ambiguous`);
-     - matches none → **chooser of all eligible accounts** (`hint_unknown`); never
-       guess a password for a different username.
-   - `usernameHint` empty:
-     - default account exists/eligible → **fill default** (`default_account`);
-     - exactly one eligible account → **fill it** (`single_account`);
-     - otherwise → **chooser of all eligible accounts** (`need_selection`).
-
-Username matching is `trim().toLowerCase()` equality.
-
-Note: a username hint only exists when a username/email input is actually present
-on the page; on password-only or OTP-only steps the hint is empty.
-
-### 3.3 Decision outcomes
-
-| Decision | Meaning | Runtime behavior |
+| Saved scope | Covers | Does not cover |
 | --- | --- | --- |
-| `none` | Do nothing | No DOM writes, no chooser. |
-| `choose` | Pick an account first | Show chooser with the returned eligible accounts. Clicking one sets `chosenAccountId` for the page session and re-resolves (→ `fill` with `explicit_selection`). |
-| `fill` | Write the plan | Write returned username/password values into present empty inputs (or overwrite on explicit selection); if `needsOtp`, request a fresh TOTP code for `account.id`; show the selected-account chip when the site has multiple accounts or mode is `choose`. |
+| `example.com` | `example.com`, `login.example.com`, `a.b.example.com` | `example.com.evil.test` |
+| `mail.example.com` | `mail.example.com`, `login.mail.example.com` | `example.com`, `forum.example.com` |
+| `alice.github.io` | `alice.github.io`, `sub.alice.github.io` | `bob.github.io`, `github.io` |
+| `192.168.1.1` | `192.168.1.1` only | anything else |
+| `localhost` | `localhost` and `*.localhost` | `localhost.evil.test` |
 
-### 3.4 Worked examples (from `fixtures/vault.example.json`)
-
-| Host | Site policy | Present fields | Hint | Chosen | Decision |
-| --- | --- | --- | --- | --- | --- |
-| `mail.example.com` | example.com auto, 1 account | username, password, otp | — | — | fill `single_account` (with TOTP) |
-| `shop.example.co.uk` | example.co.uk auto, 2 accounts, default work | username, password | — | — | fill `default_account` (work) |
-| `shop.example.co.uk` | same, default removed | username, password | — | — | choose `need_selection` (2 accounts) |
-| `shop.example.co.uk` | auto, default work | username, password | alice@example.com (both) | — | fill `hint_ambiguous_default` (work) |
-| `shop.example.co.uk` | auto, default work | username, password | alice@example.com | personal | fill `explicit_selection` (personal) |
-| `alice.github.io` | choose, 1 account | username, password | — | — | choose `policy_choose` |
-| `forum.example.org` | auto, 2 accounts, no default | username, password | alice@example.com | — | fill `hint_match` (2024) |
-| `forum.example.org` | auto | username, password | unknown text | — | choose `hint_unknown` (both) |
-| `forum.example.org` | auto | otp only | — | — | fill `single_account` (2024; old account lacks TOTP) |
-| `unknown.example` | no matching site | any | — | — | none (no site) |
-
-The example vault deliberately contains two accounts sharing the username
-`alice@example.com` under `example.co.uk` with different passwords and TOTP
-parameters, plus accounts with different usernames under `example.org` where only
-one has TOTP.
+- Multiple hosts are OR-ed: the account is in scope if **any** `hosts[i]` covers the
+  page host. `acct-sso` in the example has `hosts: ["example.com", "sso.example.net"]`.
+- `urls[]` does **not** grant match scope. Importers derive `hosts` from URLs;
+  keeping them separate lets a user later add SSO hosts or explicitly disable
+  matching by clearing `hosts` while keeping the URL as reference.
+- Host scope is stored data semantics only. What to do when several accounts are
+  in scope (fill/choose/off, defaults) is **FillPolicy**, intentionally deferred.
 
 ---
 
-## 4. Prototype page
+## 5. Derived site grouping
 
-Open either:
+Grouping is not stored; `groupAccountsBySite(accounts)` computes it:
+
+```text
+groupKey(account) = primarySiteKey(account)
+  = registrableDomain(hosts[0])   if hosts[0] is a multi-label DNS host
+  = hosts[0]                      if hosts[0] is localhost / single-label / IP literal
+  = null                          if hosts is empty ("无站点")
+```
+
+- Groups are sorted by domain; accounts within a group are sorted by title (then id).
+- `null` / `无站点` comes last.
+- An account with `hosts: ["example.com", "sso.example.net"]` appears only under
+  `example.com`; `sso.example.net` is shown as a secondary host chip, not a second
+  group and not a duplicated account.
+- Example fixture groups: `alice.github.io`, `example.co.uk` (2 accounts),
+  `example.com` (2 accounts: Mail + SSO), `example.org` (2 accounts),
+  `github.com`, `otp.example`, `无站点`.
+
+---
+
+## 6. Industry standards: what exists and what applies
+
+There is **no single industry standard for a password manager's internal vault
+schema**. Internal models differ between 1Password, Bitwarden, KeePass, Proton
+Pass, Apple Passwords, browsers, etc. The relevant standards and de facto
+standards around the edges are:
+
+| Area | Standard / status | Relevance to Crypt |
+| --- | --- | --- |
+| Credential interchange | **FIDO Alliance Credential Exchange Format (CXF) 1.0** — Proposed Standard (first published 2025-08-14; errata 2026-03-09); **Credential Exchange Protocol (CXP)** — Working Draft (2024-10-03) | Standard JSON format/protocol for transferring credentials/passkeys/TOTP/etc. between providers (header, accounts, collections, typed items). Intended as an interchange layer, not a required internal storage schema. Useful later as an import/export adapter; too broad (passkeys, SSH keys, cards, etc.) to copy wholesale for our MVP. |
+| Password database format | **KeePass KDBX** (open format, community de facto) | Open encrypted database format supported by KeePass/KeePassXC etc.; not an IETF/ISO standard and not suitable as our browser-extension storage model. |
+| Domain grouping/matching | **Public Suffix List (PSL)** (community-maintained de facto standard, ICANN + PRIVATE sections), eTLD+1 | Authoritative boundary for "same site" grouping and host scope safety; already bundled offline. Not an IETF RFC. |
+| TOTP / HOTP algorithms | **RFC 6238** (TOTP), **RFC 4226** (HOTP), **RFC 4648** (Base32) | Cryptographic standards we implement via WebCrypto. |
+| OTP provisioning URI | `otpauth://` is a **de facto** format (Google Authenticator Key URI); IETF draft `draft-linuxgemini-otpauth-uri` exists (not an RFC) | Parsed/normalized into our typed `totp` object; raw URI is not stored. |
+| Passkeys | W3C WebAuthn + FIDO CTAP | Different credential type; out of scope for this password/TOTP vault. |
+| CSV exports | **No universal standard**; vendor-specific columns | Apple/Proton/etc. each export their own CSV layout. Import adapters are needed regardless; CXF is the emerging standard-backed direction for future secure transfer. |
+
+Practical position for Crypt:
+
+1. Keep our **internal storage** small, accounts-first, and tailored to our stories
+   (this document). Do not force CXF's broad data model into IndexedDB now.
+2. Keep field meanings compatible with standard concepts (`urls`/`hosts`, typed
+   TOTP, tags, stable ids) so a future **CXF adapter** can map to/from our model.
+3. Use **PSL** for registrable domains (already done) and **RFC 6238/4226 + otpauth
+   normalization** for TOTP (already done).
+4. For CSV import, adapters remain vendor-specific; a CXF/CXP import/export path can
+   be considered later once that ecosystem/tooling is practical for a local
+   extension.
+
+---
+
+## 7. Prototype page
 
 ```bash
 npm run prototype
-# then open http://127.0.0.1:4173/prototype.html
+# http://127.0.0.1:4173/prototype.html
 ```
 
-or build and load the extension, then open
+or after `npm run build`:
 `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`.
 
-What it shows:
+It shows:
 
-- **Internal schema summary** and the full current Vault JSON (updates as you edit
-  policies).
-- **Example Vault** grouped by site, with editable `fill.mode` and
-  `defaultAccountId`, and account capability badges (`TOTP`, 无用户名, 无密码).
-- **Fill simulator**: type/select a page hostname, toggle which inputs are present
-  (username/password/OTP), choose the username hint, optionally simulate an
-  already chosen account, and see the decision, reason code, eligible accounts,
-  and the write plan (password masked with a reveal toggle; OTP generated live).
-- Clicking a candidate in a `choose` decision simulates clicking it in the in-page
-  chooser: it becomes the page-session `chosenAccountId`, and the decision flips to
-  `fill / explicit_selection`.
+- Seven user stories and the storage decision for each.
+- Schema v2 summary.
+- The 10-account example vault rendered from `vault.accounts`, grouped by derived
+  site by default; unchecking "按站点分组" shows raw stored order.
+- Account cards show title, username, optional email, masked password, TOTP/tag
+  pills, host scope chips (primary marked), reference URLs and notes.
+- The raw `Vault` JSON (`schemaVersion: 2`).
 
-The page is memory-only (no persistence) and contains synthetic data only.
+No FillPolicy controls, no fill simulation, no import UI, no persistence.
 
 ---
 
-## 5. What stays / changes relative to 0.2.1
+## 8. Open questions for review
 
-| Area | 0.2.1 today | Prototype v1 |
-| --- | --- | --- |
-| Storage entity | flat `VaultItem[]` with `urls`, `hosts`, `registrableDomains`, `source`, `sources`, import stats/history | `Vault { sites: [{ domain, fill, accounts[] }] }`; no import metadata |
-| Grouping | derived in panel by primary registrable domain | explicit `Site` entity |
-| Multiple accounts under a domain | separate vault items; conflict flag | ordinary `Account[]`; no conflict concept |
-| Matching | exact host or parent-domain only | site domain (registrable domain) + subdomains; exact localhost/IP |
-| Fill strategy | implicit in content script (single → auto; multiple → chooser/chip) | explicit `FillPolicy` per site: `auto`, `choose`, `off` + optional default account |
-| Field eligibility | partial (OTP/chooser rules embedded in DOM code) | explicit capability filter for username/password/otp |
-| Page-session choice | `selectedCredentialId` inside content script | explicit input to `resolveFill`, transient by design |
-| Import | implemented in panel/reconciler | out of scope for now; will target this schema later |
-
-Nothing in 0.2.1 was deleted or rewired for this prototype; import and production
-autofill continue to work as before until the schema/fill model is agreed.
-
----
-
-## 6. Suggested implementation plan after review
-
-1. **Lock Schema v1** (adjust fields/policies based on feedback), freeze fixture and
-   JSON Schema tests.
-2. **Storage**: store `Vault` in IndexedDB; remove import provenance from stored
-   records; add migration (or clean re-import, since data is local and plaintext).
-3. **Fill engine**: make the content script produce `FillIntent` only; move all
-   decisions into a pure module equivalent to `src/prototype/fill-engine.ts`;
-   implement chooser/chip and write plans from `FillDecision`.
-4. **Panel**: render sites/accounts from `Vault`; edit site `fill.mode` and
-   `defaultAccountId`; keep import preview as a separate step.
-5. **Import redesign**: adapters emit normalized candidates; a planner maps them
-   into `Site`/`Account` objects (match by site domain + username/title; decide how
-   to handle duplicates/conflicting passwords); preview shows diffs against the
-   new schema. Only then integrate with the panel.
+1. **Grouping with cross-domain hosts**: an account with hosts
+   `["example.com", "sso.example.net"]` is grouped only under the primary
+   (`example.com`). Is that enough, or should it also appear under secondary
+   domains (as a reference)?
+2. **`email` field**: keep a separate optional `email` (Proton-style) as proposed,
+   or collapse to a single `username` string during import?
+3. **`urls` vs `hosts`**: both stored (reference vs match scope) as proposed, or
+   only one of them? Should `hosts` be editable independently later?
+4. **Ungrouped accounts**: `hosts: []` accounts kept under `无站点` (current), or
+   excluded from the vault entirely?
+5. **Tags vs vault/folder**: is optional `tags[]` enough for personal/work/Proton
+   vault grouping, or do you want a dedicated `vault`/`collection` string?
+6. **Timestamps / ordering**: no `createdAt`/`updatedAt` are stored currently;
+   only `hosts[0]` and `urls[0]` are ordered primary-first. Do we need timestamps
+   or an explicit primary-host flag?
+7. **CXF alignment**: keep internal schema independent with a future CXF adapter
+   (recommended), or shape the internal model closer to CXF from the start?
 
 ---
 
-## 7. Open questions for review
+## 9. Next steps after storage is agreed
 
-1. **Matching scope**: should an account be offered on *every* subdomain of the
-   site domain (prototype behavior), or should matching stay tighter (only saved
-   host + its subdomains)? Domain-level matching is simpler and matches "one
-   domain, many accounts"; it is slightly broader than 0.2.1.
-2. **Default account in `auto`**: should `defaultAccountId` fill silently (as in the
-   prototype, with a chip to switch) or should it still open the chooser/require a
-   click? Prototype: fill silently, but explicit page-session choice always wins.
-3. **Policy surface**: is site-level `auto | choose | off` + one default account
-   enough, or do we need per-account settings or host overrides?
-4. **Account fields**: keep `urls` as reference only? Is `tags` enough for
-   personal/work/vault grouping, or should there be a first-class `vault` field?
-5. **Same-username accounts**: prototype treats them as ordinary separate
-   accounts and uses title + chooser. Is that the desired storage semantics
-   (leaving duplicate/conflict handling entirely to import)?
-6. **Ungrouped accounts**: `domain: null` with `fill.mode: "off"` keeps no-URL
-   records searchable in the panel but never autofilled. Is that what you want, or
-   should they be excluded from the Vault entirely?
+1. Freeze storage Schema v2 (adjust fields from feedback above).
+2. Replace the production flat `VaultItem` storage/panel view with this
+   accounts-first model (plaintext IndexedDB, stable extension ID).
+3. Separately design FillPolicy and the fill decision engine on top of `hosts[]`.
+4. Separately design import adapters/planner that produce/update `Account` records
+   (including provenance bookkeeping outside the account schema).
