@@ -9,15 +9,17 @@ Helium.
 There is no server, native host, Apple ID login, telemetry, analytics, remote
 font/script/WASM, or any other network request at runtime.
 
-Since **0.2.0** Crypt is intentionally much simpler:
+Since **0.2.0** (and refined in **0.2.1**) Crypt is intentionally much simpler:
 
 - **Full-page management panel only.** Clicking the toolbar icon opens
   `panel.html` in a complete browser tab. There is no popup, onboarding, lock
   screen, settings page, TOTP display, copy buttons, or per-item action UI.
 - **Silent autofill everywhere else.** On `http/https` pages (including frames)
   Crypt watches the inputs and fills matching username, password and verification
-  code fields automatically. It injects no page UI, shows no banners/toasts on
-  sites, never logs credentials and never submits forms.
+  code fields automatically. When a site has more than one matching account, a
+  small bottom-right account chooser lets you pick (or switch) the account; with
+  a single match the page stays untouched. It never logs credentials and never
+  submits forms.
 - **No master passphrase or encryption layer.** The previous Argon2id/AES vault,
   unlock/session/auto-lock machinery and the `hash-wasm` dependency were removed.
   Imported records now live in plaintext in the extension's local IndexedDB
@@ -40,11 +42,22 @@ fixtures, commit messages and this README are in English.
   Options entry): choose a CSV file, review a compact preview, confirm, inspect the
   imported records, clear all data.
 - **Apple Passwords and Proton Pass CSV import** with automatic provider
-  detection and manual override.
+  detection and manual override. Proton's real export layout
+  (`type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault`)
+  and older `name,url,username,password,totp,note,vault` layouts are both
+  supported; non-login item types are skipped with a clear reason.
 - **RFC 4180 CSV parser** supporting UTF-8 BOM, CRLF/LF, quoted commas, escaped
   quotes and multi-line notes; unknown columns are tolerated.
 - **Offline Public Suffix List** (ICANN + PRIVATE, 10,632 rules) bundled in the
   extension for eTLD+1 calculation; no network lookup.
+- **Vault grouped by registrable domain**: records are grouped by primary
+  registrable domain (eTLD+1, e.g. `example.co.uk`) with account counts, so all
+  accounts for one site appear together; records without a URL go in a final
+  `无站点` group.
+- **In-page account chooser**: when 2+ credentials match the current frame, a
+  compact Shadow DOM picker lists title/username/TOTP marker; nothing is guessed
+  until you select an account. A chip lets you reopen and switch accounts, with
+  username, password and fresh TOTP all updated. Single matches stay silent.
 - **Merge with explicit conflicts**: same registrable domain + normalized
   username + same password/TOTP parameters merges; a different password/TOTP is
   kept as a separate record and shown in the import preview. Same-provider
@@ -113,10 +126,10 @@ openssl rsa -in crypt-key.pem -pubout -outform DER | base64 -w0
 
 ### Upgrading from the 0.1 encrypted/popup version
 
-0.2.0 uses a new IndexedDB database (`crypt-local`) and intentionally does not
+0.2.x uses a new IndexedDB database (`crypt-local`) and intentionally does not
 read the old encrypted `crypt` database. If an old vault exists, it remains
 untouched under the old database name until you clear extension data in Helium,
-but it cannot be unlocked or migrated by 0.2.0. Re-import your CSV through the new
+but it cannot be unlocked or migrated by 0.2.x. Re-import your CSV through the new
 panel. If you want to remove the old encrypted data, clear site data for the
 extension or remove/re-add the extension (removing the extension also removes
 `crypt-local`).
@@ -148,19 +161,27 @@ panel opens in a new tab.
 4. Click **确认导入**. The preview is reconciled in memory, then written to
    IndexedDB in a single record replacement. Reloading the page keeps the vault.
 
-**Vault list** — the right-hand card lists imported records (title, username,
-host, TOTP pill, conflict pill). Passwords and TOTP secrets are never displayed.
+**Vault list** — the right-hand card groups imported records by primary registrable
+domain (eTLD+1), e.g. `example.co.uk · 2 个账号`, with title, username, host,
+TOTP pill and conflict pill. Accounts without a URL/host are grouped last as
+`无站点`. Passwords and TOTP secrets are never displayed.
+
+**Proton non-login rows** — when the Proton `type` column contains a non-login
+item (for example `creditCard`, `note`, `identity`, `alias`), the row is skipped
+and explained in the preview (`已跳过非登录条目（类型：…）`); its content is never
+imported or shown.
 
 **Clear data** — the header button asks for confirmation, then deletes the local
 vault record.
 
 ### Silent autofill
 
-There is nothing to click on web pages. Crypt's content script runs at
-`document_idle` on `http://*/*` and `https://*/*` in all frames, watches DOM
-changes with a `MutationObserver`, and asks the service worker for credentials
-matching the current frame URL. It fills only when a saved record matches the
-site **and** the page looks like a login/verification flow.
+With one matching account there is nothing to click on web pages. Crypt's content
+script runs at `document_idle` on `http://*/*` and `https://*/*` in all frames,
+watches DOM changes with a `MutationObserver`, and asks the service worker for
+credentials matching the current frame URL. It fills only when a saved record
+matches the site **and** the page looks like a login/verification flow. When two
+or more records match the site, it shows the account chooser instead of guessing.
 
 What it does:
 
@@ -172,11 +193,11 @@ What it does:
   boundaries still apply (`alice.github.io` never matches `bob.github.io`; visiting
   `github.io` matches neither). IP/localhost records match only by exact host.
   Records without URLs never autofill.
-- **Username + password**: when exactly one visible password field exists, Crypt
-  picks the credential (preferring one whose username already matches the
-  page's username/email field, otherwise the first deterministic match), fills
-  the closest preceding username/email input and the password field — only when
-  those fields are empty.
+- **Single match → silent fill**: when exactly one credential matches the site and
+there is one visible password field, Crypt fills the closest preceding
+username/email input and the password field — only when those fields are empty.
+If a prefilled username belongs to a different account, it does not guess a
+password.
 - **Username-only step**: when there is no password field, a single strong
   login-looking email/username input (not inside a search/newsletter/signup/
   forgot-password form) gets the username. When the password step appears later,
@@ -190,24 +211,42 @@ What it does:
   inputs appear (email → password → OTP, late-rendered forms, etc.).
 - **Iframes**: `all_frames: true`; each frame matches credentials against its own
   URL via the message sender, so embedded cross-origin login forms work.
-- **Non-destructive**: never overwrites a non-empty field, never refills an input
-  it already filled, never dispatches events on preserved fields. Uses the native
-  value setter and dispatches `input` + `change` events, then marks the field as
-  handled.
-- **Silent and safe by default**: no injected DOM/UI, no `console` logging, no
-  form submission, no button clicks, no cookies, no network.
+- **Non-destructive automatic fills**: never overwrites a non-empty field, never
+  refills an input it already filled, never dispatches events on preserved
+  fields. Only an explicit chooser selection may overwrite username/password/OTP
+  with the account you picked. Uses the native value setter and dispatches
+  `input` + `change` events, then marks the field as handled.
+- **Quiet by default**: single-match pages have no injected DOM/UI; no `console`
+  logging, no form submission, no site button clicks, no cookies, no network.
 - **Conservative skips**: pages with two or more visible password fields
   (sign-up/change-password), search boxes, promo-code fields, and newsletter
   forms are left alone. Unrelated sites and pages without login-like inputs
   produce no changes and no messages beyond the initial credential lookup (which
   is skipped entirely when no login-like input exists).
 
-**Credential choice with multiple matches**: matching records are ordered by
-match strength, then title. If a username/email field is already filled or
-prefilled, the credential with that exact normalized username is used; if no
-saved username matches, Crypt does not guess a password. If there is no username
-hint on the page and several records match, the first record in that order is
-used. There is no account-switcher UI by design.
+**Multiple matching accounts → in-page chooser**
+
+- When 2+ records match the frame URL (for example two logins saved under the
+  same domain, or both sides of a stored conflict), Crypt renders a compact
+  bottom-right chooser in a Shadow DOM host (`<crypt-autofill-root>`). The panel
+  lists each account's title, username and a `TOTP` badge; passwords and TOTP
+  secrets are never rendered.
+- If no username field is filled, **no fields are filled automatically**. The
+  chooser opens so you explicitly select an account; after selection, username,
+  password and a fresh TOTP (when available) are filled, the panel collapses to a
+  chip naming the selected account, and the selection persists for that frame's
+  later multi-step inputs.
+- If a username/email field is already prefilled with a saved account's username,
+  that account is selected automatically and its password/TOTP are filled while
+  the chip still lets you switch. If the prefilled username matches no saved
+  account, Crypt does not guess; use the chooser to overwrite it with a saved one.
+- Click the chip to reopen the list (the current account is marked) and switch
+  accounts; the new account's username, password and fresh TOTP overwrite the
+  previous autofilled values. Click outside, press Escape, or use the close button
+  to dismiss the panel; the chip remains.
+- When accounts share the same username (stored conflict), the explicitly chosen
+  account wins until you pick another or edit the username to another saved one.
+  With a single matching account no chooser element is created at all.
 
 ---
 
@@ -340,14 +379,31 @@ as one invalid OTPAuth row (the record still imports without TOTP).
 `otpauth://totp/...` or empty; HOTP/malformed values produce a row warning and
 import the record without TOTP. One URL per row.
 
-**Proton Pass** (`src/core/providers/proton.ts`, fixture
-`fixtures/proton-sample.csv`): columns `name,url,username,password,totp,note,vault`
-in any order, unknown extra columns ignored. `name`, `username`, `password` are
-required; `url`, `totp`, `note`, `vault` are optional. `totp` accepts an
-`otpauth://totp/...` URI or a raw Base32 secret (case-insensitive, padding
-optional; defaults SHA1/6/30). `url` may contain multiple URLs separated by
-commas, whitespace, semicolons or line breaks. Invalid TOTP/URL values produce
-row warnings without dropping the row.
+**Proton Pass** (`src/core/providers/proton.ts`): two layouts are supported:
+
+- **Real Proton export layout** (fixture `fixtures/proton-export-sample.csv`):
+  `type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault`
+  (columns any order; extra/unknown columns ignored).
+  - `type`: only login-like rows are imported (`login`, or empty/legacy rows).
+    Other types such as `creditCard`, `note`, `identity`, `alias` are skipped with
+    a warning and counted in 跳过/失败; their content is not imported.
+  - `username` is the login identifier; when it is empty the separate `email`
+    column is used. (`username` wins when both are present.) A file may have
+    `email` without a `username` column.
+  - URLs are the union of `url` and the JSON `autofillUrls` column (entries like
+    `[{"url":"https://…","mode":0}]`), recovering multi-URL entries even when
+    `url` is empty.
+- **Older/simple layout** (fixture `fixtures/proton-sample.csv`):
+  `name,url,username,password,totp,note,vault`; order-independent, extra columns
+  ignored.
+
+Required column groups: `name`, `password`, and at least one of
+`username`/`email`. `url`, `totp`, `note`, `vault` are optional. `totp` accepts an
+`otpauth://totp/...` URI or raw Base32 (case-insensitive, padding optional;
+defaults SHA1/6/30). `url` may contain multiple URLs separated by commas,
+whitespace, semicolons or line breaks. Invalid TOTP/URL values produce row
+warnings without dropping the row. Trashed items are not marked by Proton's CSV
+export and cannot be distinguished by Crypt.
 
 **Reserved for later** (in code as `PLANNED_PROVIDERS`, not shown in the panel
 yet): Chrome / Edge CSV, Firefox CSV, Bitwarden CSV, KeePassXC CSV.
@@ -360,7 +416,7 @@ Issue messages never include passwords, TOTP secrets or raw `otpauth://` URIs.
 
 ### No encryption, no master passphrase (deliberate simplification)
 
-Crypt 0.2.0 does **not** encrypt its local data and has no unlock step. Imported
+Crypt 0.2.x does **not** encrypt its local data and has no unlock step. Imported
 records — including titles, URLs, usernames, **passwords, TOTP secrets, notes and
 vault names**, plus import summaries — are stored as ordinary JavaScript objects
 in IndexedDB:
@@ -408,9 +464,15 @@ database is not read or migrated.
   Values are placed into the DOM via the native setter and `input`/`change`
   events. Any script on the page can, of course, read values once they are in the
   page's own inputs — that is inherent to autofill.
-- **No clipboard use, no logging, no injected UI.** The panel shows no passwords
-  or TOTP secrets; content scripts never `console.log` credentials and add no
-  DOM elements, banners or overlays.
+- **No clipboard use, no logging, minimal UI.** The panel and account chooser
+  never render passwords or TOTP secrets. Single-match pages get no injected DOM
+  at all. When 2+ credentials match a login-like page, the content script adds a
+  single fixed-position `<crypt-autofill-root>` host with an open Shadow DOM
+  containing only the account chooser (titles, usernames, TOTP marker, chip);
+  content scripts never `console.log` credentials. The chooser host is visible in
+  the page DOM and uses an open shadow root, so a hostile page could inspect or
+  tamper with its UI, though it cannot read the saved password until Crypt fills
+  the page's own inputs after your click.
 
 ### Autofill risk boundaries
 
@@ -427,8 +489,13 @@ database is not read or migrated.
 - Crypt does not submit forms or click buttons. Multi-step flows proceed only
   when you click the site's own Next/Continue button and the next input appears.
 - The page can detect programmatic filling through the dispatched events.
-- Multiple matching records for one site: see the selection rule above. There is
-  no per-site credential picker or manual override UI.
+- With multiple matching records, automatic filling stops until you explicitly
+  pick an account in the chooser (unless a prefilled username already identifies a
+  saved account, in which case that account is preselected and can be switched).
+  An explicit selection intentionally overwrites username/password/OTP with the
+  chosen account, including fields you typed manually. A page can hide or
+  interfere with fixed-position overlays; if the chooser is not visible, reload
+  the page. No preferred-account choice is persisted across page reloads.
 
 ### Threat boundaries summary
 
@@ -438,9 +505,10 @@ database is not read or migrated.
   update channel.
 - No silent overwrites of existing records on import; conflicts are preserved and
   shown; blocked files change nothing; clearing asks for confirmation.
-- No accidental overwrite of user-typed fields; no auto-submit; no content script
-  UI to leak data on pages.
-- No passwords/TOTP secrets rendered in the management panel or written to logs.
+- Automatic fills never overwrite user-typed fields; no auto-submit. Only an
+  explicit account-chooser click intentionally overwrites username/password/OTP.
+- No passwords/TOTP secrets rendered in the management panel, account chooser or
+  written to logs.
 
 **Not protected against**
 
@@ -448,8 +516,9 @@ database is not read or migrated.
   plaintext local vault (no master passphrase/encryption).
 - Malware, keyloggers, malicious extensions, clipboard/password managers or
   memory inspection while the browser is running.
-- Malicious websites on a matching domain reading autofilled inputs, or deceptive
-  login-like forms receiving a username-only fill.
+- Malicious websites on a matching host reading autofilled inputs, hiding or
+  tampering with the chooser overlay, or deceptive login-like forms receiving a
+  username-only fill.
 - Plaintext CSV exports on disk/backups, or losing the browser profile/extension
   ID and therefore access to `crypt-local`.
 - Chromium's own handling of extension data at rest; OS disk encryption and
@@ -475,7 +544,7 @@ node scripts/generate-icons.mjs   # regenerate public/icons/*.png
 
 ```text
 crypt/
-├── fixtures/                    # synthetic Apple / Proton CSV samples
+├── fixtures/                    # synthetic Apple, Proton (legacy + real export layout) CSVs
 ├── public/
 │   ├── manifest.json            # MV3, full-page action, content script, stable key
 │   └── icons/
@@ -483,7 +552,7 @@ crypt/
 ├── scripts/                     # extension-id, PSL refresh, icon generator
 ├── src/
 │   ├── background.ts            # action -> panel tab; credential/OTP replies
-│   ├── content/autofill.ts      # standalone silent autofill content script
+│   ├── content/autofill.ts      # standalone autofill + in-page account chooser
 │   ├── core/
 │   │   ├── model.ts             # canonical types + identity/conflict helpers
 │   │   ├── csv.ts               # RFC 4180 tokenizer/table
@@ -491,7 +560,8 @@ crypt/
 │   │   ├── domain.ts            # URL/host normalization, eTLD+1, match scoring
 │   │   ├── totp.ts              # otpauth/Base32 parsing + WebCrypto TOTP
 │   │   ├── vault.ts             # payload validation, import application
-│   │   ├── autofill/match.ts    # pure site-match/autofill payload selection
+│   │   ├── group.ts             # group records by primary registrable domain
+│   │   ├── autofill/match.ts    # pure strict-host site matching for autofill
 │   │   ├── providers/           # provider interface, registry, Apple, Proton
 │   │   ├── import/              # normalize, batch dedupe, reconcile, preview
 │   │   └── storage/idb.ts       # plaintext local vault (crypt-local)
@@ -506,7 +576,7 @@ crypt/
 
 ```bash
 npm run test
-# 8 test files, 100 tests, all passing (no browser required)
+# 9 test files, 106 tests, all passing (no browser required)
 ```
 
 - `tests/csv.test.ts`: RFC 4180 quotes, commas, escaped quotes, multi-line notes,
@@ -520,7 +590,9 @@ npm run test
   8 digits + 60-second period, countdown boundaries, safe errors.
 - `tests/providers.test.ts`: Apple/Proton fixture parsing, detection,
   reordered/extra columns, raw Base32 vs URI TOTP, multi-URL splitting, per-row
-  warnings without secret leakage, missing columns.
+  warnings without secret leakage, missing columns, real 12-column Proton export
+  layout (type filtering, email fallback, autofillUrls JSON fallback, skipped
+  card/note rows).
 - `tests/reconcile.test.ts`: merge/conflict/snapshot rules, duplicate folding,
   in-place updates, deletion propagation, domainless records, blocked imports,
   multi-URL merge, cross-provider conflict preservation.
@@ -528,6 +600,8 @@ npm run test
   parent-domain scoring, rejection of sibling/apex domains, conflict ordering,
   PSL boundaries, host-only/no-URL exclusion, IP/localhost exact matches,
   non-secret payload shape.
+- `tests/group.test.ts`: grouping by primary registrable domain, multiple
+  accounts/subdomains under one domain, domainless records last, empty vault.
 - `tests/vault.test.ts`: payload validation/normalization, import history cap,
   blocked preview rejection.
 - `tests/manifest.test.ts`: MV3 contract, full-page action (no popup), options
@@ -542,29 +616,49 @@ exports.
 
 Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
 45** and exercised with a local-only HTTP server (no public sites, no real
-credentials). All 49 browser checks passed:
+credentials). All 77 browser checks passed:
 
 - Toolbar action click opens `panel.html` as a full page tab (no popup); panel
   renders the compact empty state, two-card layout, and requests no API
   permissions.
-- Apple CSV import auto-detected: preview 5 new, confirm → 5 listed records, status
-  message, IndexedDB `crypt-local` plaintext record, panel shows no passwords or
-  TOTP secrets, reload persists.
+- Apple CSV import auto-detected: preview 5 new, confirm → 5 listed records grouped
+  by registrable domain (`alice.github.io`, `example.co.uk`, `example.com`,
+  `example.org`, `无站点`), status message, IndexedDB `crypt-local` plaintext
+  record, panel shows no passwords or TOTP secrets, reload persists.
 - Proton CSV import over Apple: preview 2 new / 3 updated / 0 deleted / 1 conflict
   / 1 merged; conflict box lists *已有* and *本次导入* Shop entries; confirm → 7
-  records with conflict pills.
-- Silent autofill with no clicks: login page fills username + password (input and
-  change events, never submits), newsletter field untouched; email → password →
-  OTP three-step flow fills each step as it appears and matches an independent
-  Node TOTP computation; single OTP input, six segmented boxes, OTP-only page,
-  late-rendered SPA login form and cross-origin login iframe all fill silently;
-  user-typed password is preserved; signup (two passwords), search/promo/
-  newsletter forms and unrelated sites remain untouched.
+  records with conflict pills; `example.co.uk` group shows `2 个账号` with both
+  Example Shop records, `example.net` holds Example Bank, no-URL record stays in
+  the last `无站点` group.
+- Silent autofill on pages with a single matching account: login page fills
+  username + password (input and change events, never submits) with no chooser
+  element, newsletter field untouched; email → password → OTP three-step flow
+  fills each step as it appears and matches an independent Node TOTP computation;
+  single OTP input, six segmented boxes, OTP-only page, late-rendered SPA login
+  form and cross-origin login iframe all fill silently; user-typed password is
+  preserved; signup (two passwords), search/promo/newsletter forms and unrelated
+  sites remain untouched.
+- Account chooser on `shop.example.co.uk` with two matching records: fields stay
+  empty and the Shadow DOM chooser opens listing both Example Shop accounts with
+  TOTP markers; selecting the Proton account fills `alice@example.com`, its
+  password and a 6-digit SHA1/30s TOTP; the chip shows `已选 Example Shop
+  (Proton)`; reopening and switching to the Apple account overwrites the password
+  and refreshes the OTP to an 8-digit SHA256/60s code; outside click collapses the
+  panel while keeping the chip; no form is submitted. A three-step email →
+  password → OTP flow on the same multi-account host keeps the chosen Proton
+  account across steps, fills its password on step 2 and a matching 6-digit TOTP
+  on step 3 without re-choosing or submitting.
 - Subset Apple snapshot preview: 0 new / 0 updated / 1 deleted / 1 conflict / 3
   merged with deletion warning, details and conflict box; confirm removes the
-  Apple-only record while the Proton-backed item survives.
+  Apple-only record while the Proton-backed item survives; grouping drops `无站点`
+  and keeps `example.co.uk` at 2 accounts.
 - Clear data asks for confirmation, empties `crypt-local` and shows the empty
   state.
+- Real 12-column Proton export fixture on a clean vault: auto-detected, preview 3
+  logins added / 2 skipped non-login rows (`creditcard`, `note`) with reasons and
+  no card data imported; confirm yields `example.net`, `example.org`, `github.com`
+  groups; `Email Login` uses the email fallback `bob@example.net` and `Autofill
+  URLs Only` shows `forum.example.org +1` from `autofillUrls`.
 - No page exceptions, no console errors, and no requests beyond local test pages
   and extension assets.
 
@@ -641,26 +735,38 @@ CSV) have IDs/names/descriptions but no parser or panel entry yet.
   closed components, `contenteditable` fields, CAPTCHAs or exotic custom
   widgets. Forms with multiple visible password inputs are skipped to avoid
   filling sign-up/change-password forms.
-- **One credential per page flow.** With several saved logins for the same site,
-  autofill uses the one matching an already-entered/prefilled username or the
-  first sorted match. There is no account switcher, per-site preference or manual
-  “fill” trigger. Conflict records both remain stored but autofill deterministically
-  prefers the first.
-- **No form submission, no injected UI, no clipboard actions.** By design there
-  are no on-page buttons, badges, TOTP display/copy controls or toast messages;
-  multi-step flows rely on the site's own buttons to advance and new inputs to
-  appear.
+- **Multiple-account chooser scope.** With several saved logins for the same site,
+  the bottom-right Shadow DOM chooser is the only on-page UI. It auto-opens when no
+  username hint selects an account; a prefilled saved username preselects that
+  account and still offers the chip. Selection is remembered only for the current
+  frame/page session (reload starts unselected unless a username is prefilled);
+  there is no saved per-site default, no manual “fill” trigger on single-account
+  pages, and no per-account username/password editing. A page's own CSS could
+  cover the fixed-position host. When both accounts share the same username,
+  clicking one in the chooser makes it the active account even though the username
+  string is identical.
+- **On-page UI is limited to the chooser; no form submission or clipboard actions.**
+  There are no TOTP display/copy controls, banners or toast messages; multi-step
+  flows rely on the site's own buttons to advance and new inputs to appear. Pages
+  without multiple matches get no injected elements at all.
 - **No manual item editing or backup/export.** Records change only via confirmed
   CSV imports or clearing. Merge provenance is per provider; if one provider drops
   a shared record, metadata it contributed (extra URL/note/vault) can remain on
   the surviving record.
-- **Panel list is a plain scrollable list** with no search/pagination; fine for
-  personal vault sizes. Imports are limited to 20 MB; import history keeps 20
-  summaries; stored issues cap at 100 per import.
-- **MVP providers only.** Apple Passwords and Proton Pass are implemented; CSV is
-  read as UTF-8 text (no UTF-16 auto-detection). Strict RFC quoting reports
-  characters after closing quotes as errors and blocks that file. Chrome/Edge,
-  Firefox, Bitwarden and KeePassXC are reserved interfaces only.
+- **Panel list is grouped by registrable domain in a plain scrollable list** (no
+  search/pagination/editing); fine for personal vault sizes. Imports are limited
+  to 20 MB; import history keeps 20 summaries; stored issues cap at 100 per
+  import. Proton's CSV export includes trashed items without a trash marker, so
+  Crypt imports them like active items if they are login rows.
+- **MVP providers only.** Apple Passwords and Proton Pass are implemented
+  (including Proton's 12-column `type,...` export, email fallback, `autofillUrls`
+  JSON and non-login row filtering); CSV is read as UTF-8 text (no UTF-16
+  auto-detection). Non-login Proton rows are counted as 跳过/失败. Proton splits a
+  login across `username` and `email`; Crypt keeps a single username per record
+  and uses `username` when present, otherwise `email` (the other value is not
+  stored as a second identifier). Strict RFC quoting reports characters after
+  closing quotes as errors and blocks that file. Chrome/Edge, Firefox, Bitwarden
+  and KeePassXC are reserved interfaces only.
 - **TOTP scope.** TOTP only (no HOTP, no Steam custom alphabet, no push). Digits
   6–8, period 1–3600 s; 4–10 segment boxes fill only when OTP hints or numeric
   inputmode are present and the box count covers the code length.

@@ -6,10 +6,10 @@ const root = new URL('../', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('public/manifest.json', root), 'utf8'));
 
 describe('MV3 manifest contract', () => {
-  it('declares Crypt 0.2.0 with a full-page panel action and no extra permissions', () => {
+  it('declares Crypt 0.2.1 with a full-page panel action and no extra permissions', () => {
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.name).toBe('Crypt');
-    expect(manifest.version).toBe('0.2.0');
+    expect(manifest.version).toBe('0.2.1');
     expect(manifest.permissions ?? []).toEqual([]);
     expect(manifest.host_permissions).toBeUndefined();
     expect(manifest.optional_permissions).toBeUndefined();

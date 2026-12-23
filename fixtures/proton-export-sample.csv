@@ -1,0 +1,7 @@
+type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault
+login,GitHub,https://github.com/login,"[{""url"":""https://github.com/login"",""mode"":0}]",octocat@example.com,octocat,synthetic-proton-github-pass,"Personal account
+Second line",otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXP&issuer=GitHub,1789426882,1789426882,Personal
+login,Email Login,https://mail.example.net/login,[],bob@example.net,,synthetic-proton-email-pass,Email is the login identifier.,,1789426882,1789426882,Personal
+login,Autofill URLs Only,,"[{""url"":""https://forum.example.org/login"",""mode"":0},{""url"":""https://www.example.community/login"",""mode"":0}]",,carol,synthetic-proton-autofill-pass,,,1789426882,1789426882,Work
+creditCard,Travel card,,,,,,"{""cardholderName"":""A Person"",""cardType"":1,""number"":""4111111111111111"",""verificationNumber"":""123"",""expirationDate"":""12/2030""}",,1789426882,1789426882,Personal
+note,Recovery note,,,,,,Synthetic secure note content,,1789426882,1789426882,Personal

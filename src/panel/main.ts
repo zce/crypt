@@ -1,6 +1,7 @@
 import { buildImportPreview, detectCsvText } from '../core/import/preview';
 import type { CsvDetectionResult, ImportPreview } from '../core/import/preview';
-import { conflictingItemIds, type ImportIssue, type VaultPayload } from '../core/model';
+import { groupItemsByDomain } from '../core/group';
+import { conflictingItemIds, type ImportIssue, type VaultItem, type VaultPayload } from '../core/model';
 import { getProvider, PROVIDERS } from '../core/providers';
 import { clearStoredVault, readStoredVault, writeStoredVault } from '../core/storage/idb';
 import { applyImportToPayload, createEmptyPayload, VaultFormatError } from '../core/vault';
@@ -568,42 +569,57 @@ class PanelApp {
     }
 
     const conflictIds = conflictingItemIds(items);
-    const sorted = [...items].sort(
-      (a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN', { sensitivity: 'base' }) || a.id.localeCompare(b.id),
-    );
     const list = h('div', { class: 'item-list' });
-    for (const item of sorted) {
-      const hostText = item.hosts[0]
-        ? item.hosts[0] + (item.hosts.length > 1 ? ' +' + (item.hosts.length - 1) : '')
-        : '无站点';
-      const titleRow = h('div', { class: 'item-title' }, h('span', { class: 'name', title: item.title }, item.title));
-      if (conflictIds.has(item.id)) {
-        titleRow.appendChild(
-          h('span', { class: 'pill pill-conflict', title: '同注册域与用户名，但密码或 TOTP 不同；自动填充会选用排序靠前的一条' }, '冲突'),
-        );
-      }
-      list.appendChild(
+    list.dataset.groups = '1';
+    for (const group of groupItemsByDomain(items)) {
+      const domainLabel = group.domain ?? '无站点';
+      const groupEl = h('div', { class: 'domain-group', dataset: { domain: domainLabel } });
+      groupEl.appendChild(
         h(
           'div',
-          { class: 'item-row' },
-          h(
-            'div',
-            { class: 'item-info' },
-            titleRow,
-            h(
-              'div',
-              { class: 'item-meta', title: item.username + ' · ' + hostText },
-              item.username || '无用户名',
-              h('span', { class: 'sep' }, '·'),
-              hostText,
-            ),
-          ),
-          item.totp ? h('span', { class: 'pill pill-totp', title: '包含 TOTP，配置了验证码输入框的页面会自动填入' }, 'TOTP') : null,
+          { class: 'domain-head' },
+          h('span', { class: 'domain-name', title: group.domain ? '注册域（eTLD+1）：' + domainLabel : '没有 URL 或无法解析出注册域的记录' }, domainLabel),
+          h('span', { class: 'domain-count' }, group.items.length + ' 个账号'),
         ),
       );
+      const itemsEl = h('div', { class: 'domain-items' });
+      for (const item of group.items) {
+        itemsEl.appendChild(this.buildItemRow(item, conflictIds.has(item.id)));
+      }
+      groupEl.appendChild(itemsEl);
+      list.appendChild(groupEl);
     }
     card.appendChild(list);
     return card;
+  }
+
+  private buildItemRow(item: VaultItem, conflict: boolean): HTMLElement {
+    const hostText = item.hosts[0]
+      ? item.hosts[0] + (item.hosts.length > 1 ? ' +' + (item.hosts.length - 1) : '')
+      : '无站点';
+    const titleRow = h('div', { class: 'item-title' }, h('span', { class: 'name', title: item.title }, item.title));
+    if (conflict) {
+      titleRow.appendChild(
+        h('span', { class: 'pill pill-conflict', title: '同注册域与用户名，但密码或 TOTP 不同；可在网页账号选择器中切换' }, '冲突'),
+      );
+    }
+    return h(
+      'div',
+      { class: 'item-row' },
+      h(
+        'div',
+        { class: 'item-info' },
+        titleRow,
+        h(
+          'div',
+          { class: 'item-meta', title: item.username + ' · ' + hostText },
+          item.username || '无用户名',
+          h('span', { class: 'sep' }, '·'),
+          hostText,
+        ),
+      ),
+      item.totp ? h('span', { class: 'pill pill-totp', title: '包含 TOTP，匹配的验证码输入框会自动填入' }, 'TOTP') : null,
+    );
   }
 
   private async confirmImport(preview: ImportPreview): Promise<void> {
@@ -631,6 +647,7 @@ class PanelApp {
           '、删除 ' +
           stats.deleted +
           (stats.conflicts > 0 ? '、冲突 ' + stats.conflicts : '') +
+          (stats.skipped > 0 ? '、跳过 ' + stats.skipped : '') +
           '。',
       };
     } catch {

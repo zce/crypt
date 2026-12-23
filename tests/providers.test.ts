@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseCsv } from '../src/core/csv';
+import { buildImportPreview } from '../src/core/import/preview';
 import {
   appleProvider,
   autoDetectProvider,
@@ -192,6 +193,77 @@ describe('Proton Pass provider', () => {
     for (const warning of result.warnings) expect(warning.message).not.toContain('NOT-BASE32');
   });
 
+  it('parses the real 12-column Proton export layout: login filtering, email fallback and autofillUrls fallback', () => {
+    const table = parseCsv(fixture('proton-export-sample.csv'));
+    expect(table.errors).toEqual([]);
+    expect(protonProvider.detect(table.headers, table.sampleRows)).toBeGreaterThanOrEqual(0.9);
+    expect(autoDetectProvider(table.headers, table.sampleRows)?.provider.id).toBe('proton');
+    const result = protonProvider.parse(table.records, { ...CONTEXT, headers: table.headers });
+    expect(result.errors).toEqual([]);
+    expect(result.skipped).toBe(2);
+    expect(result.items).toHaveLength(3);
+    expect(result.warnings.map((warning) => warning.code)).toEqual(['unsupported_item_type', 'unsupported_item_type']);
+    expect(result.warnings.map((warning) => warning.message)).toEqual([
+      '已跳过非登录条目（类型：creditcard）',
+      '已跳过非登录条目（类型：note）',
+    ]);
+    for (const warning of result.warnings) expect(warning.message).not.toContain('411111');
+
+    const github = result.items[0]!;
+    expect(github).toMatchObject({
+      title: 'GitHub',
+      urls: ['https://github.com/login'],
+      username: 'octocat',
+      password: 'synthetic-proton-github-pass',
+      notes: 'Personal account\nSecond line',
+      vault: 'Personal',
+      source: { provider: 'proton', row: 1 },
+    });
+    expect(github.totp).toMatchObject({ issuer: 'GitHub', account: 'octocat', secret: 'JBSWY3DPEHPK3PXP' });
+
+    // When username is empty, Proton's separate email column becomes the login identifier.
+    expect(result.items[1]).toMatchObject({
+      title: 'Email Login',
+      urls: ['https://mail.example.net/login'],
+      username: 'bob@example.net',
+      password: 'synthetic-proton-email-pass',
+      vault: 'Personal',
+    });
+
+    // When url is empty, URLs are recovered from the autofillUrls JSON column.
+    expect(result.items[2]).toMatchObject({
+      title: 'Autofill URLs Only',
+      urls: ['https://forum.example.org/login', 'https://www.example.community/login'],
+      username: 'carol',
+      password: 'synthetic-proton-autofill-pass',
+      vault: 'Work',
+    });
+  });
+
+  it('accepts Proton exports that have an email column but no username column', () => {
+    const text = 'type,name,url,email,password,totp,note,vault\nlogin,Email Only,https://mail.example.net/login,bob@example.net,secret,,,Personal';
+    const table = parseCsv(text);
+    expect(protonProvider.detect(table.headers, table.sampleRows)).toBeGreaterThanOrEqual(0.9);
+    const result = protonProvider.parse(table.records, { ...CONTEXT, headers: table.headers });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ username: 'bob@example.net', password: 'secret', vault: 'Personal' });
+  });
+
+  it('skips non-login Proton items in an import preview while keeping login rows importable', () => {
+    const text = fixture('proton-export-sample.csv');
+    const preview = buildImportPreview({
+      text,
+      fileName: 'proton-export-sample.csv',
+      provider: protonProvider,
+      existingItems: [],
+      batchId: 'b',
+      importedAt: '2026-01-02T03:04:05.000Z',
+    });
+    expect(preview.canCommit).toBe(true);
+    expect(preview.stats).toMatchObject({ parsed: 3, added: 3, skipped: 2, warnings: 2 });
+    expect(preview.issues.map((issue) => issue.code)).toEqual(['unsupported_item_type', 'unsupported_item_type']);
+  });
+
   it('rejects header sets missing required Proton columns', () => {
     const table = parseCsv('url,totp\nhttps://a.example.com,ABC\n');
     expect(protonProvider.detect(table.headers, table.sampleRows)).toBe(0);
@@ -201,6 +273,7 @@ describe('Proton Pass provider', () => {
     expect(result.errors[0]).toMatchObject({ code: 'missing_columns' });
     expect(result.errors[0]!.message).toContain('name');
     expect(result.errors[0]!.message).toContain('password');
+    expect(result.errors[0]!.message).toContain('username/email');
   });
 });
 
