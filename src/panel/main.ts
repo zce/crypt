@@ -111,6 +111,12 @@ let searchInputEl: HTMLInputElement;
 let searchClearEl: HTMLButtonElement;
 let resultCountEl: HTMLElement;
 let accountListEl: HTMLElement;
+let listScrollEl: HTMLElement;
+let selectAllWrapEl: HTMLElement;
+let selectAllCheckboxEl: HTMLInputElement;
+let bulkBarEl: HTMLElement;
+let bulkCountEl: HTMLElement;
+let bulkDeleteButton: HTMLButtonElement;
 let editorRegionEl: HTMLElement;
 let exportWrapEl: HTMLElement;
 let exportMenuEl: HTMLElement;
@@ -120,7 +126,10 @@ let toastTimer: number | undefined;
 let totpTicker: number | undefined;
 
 const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
+const SCROLL_STORAGE_KEY = 'crypt.panel.scrollTop';
 let saveInFlight = false;
+let visibleAccountIds: string[] = [];
+const selectedAccountIds = new Set<string>();
 
 const state: AppState = {
   vault: createEmptyVault(),
@@ -313,11 +322,12 @@ function toggleExportMenu(): void {
 
 function setFilter(filter: Filter): void {
   state.filter = filter;
+  selectedAccountIds.clear();
   setSidebarOpen(false);
   closeExportMenu();
   renderSidebar();
   updateHeader();
-  renderList();
+  renderList('top');
 }
 
 function normalizeFilter(): void {
@@ -500,14 +510,28 @@ function buildHostChips(account: Account): HTMLElement {
   return wrap;
 }
 
-function buildAccountRow(account: Account): HTMLElement {
+function buildAccountRow(account: Account, selected: boolean): HTMLElement {
   const row = h('div', {
-    class: 'account-row',
+    class: 'account-row' + (selected ? ' selected' : ''),
     role: 'button',
     tabindex: '0',
     dataset: { accountId: account.id },
     'aria-label': '编辑账号 ' + account.title,
   });
+  const checkbox = h('input', {
+    type: 'checkbox',
+    class: 'row-check',
+    checked: selected,
+    'aria-label': '选择账号 ' + account.title,
+    onchange: (event: Event) => {
+      setAccountSelected(account.id, (event.target as HTMLInputElement).checked);
+    },
+  });
+  const selectCell = h(
+    'label',
+    { class: 'row-select', title: '选择账号', onclick: (event: Event) => event.stopPropagation() },
+    checkbox,
+  );
   const open = (): void => {
     void openEditorForAccount(account.id);
   };
@@ -587,6 +611,7 @@ function buildAccountRow(account: Account): HTMLElement {
     deleteButton,
   );
 
+  row.appendChild(selectCell);
   row.appendChild(primary);
   row.appendChild(usernameCell);
   row.appendChild(hostsCell);
@@ -594,11 +619,110 @@ function buildAccountRow(account: Account): HTMLElement {
   return row;
 }
 
-function renderList(): void {
+function visibleRowElements(): HTMLElement[] {
+  return Array.from(accountListEl.querySelectorAll<HTMLElement>('.account-row'));
+}
+
+function applySelectionToRows(): void {
+  for (const row of visibleRowElements()) {
+    const id = row.dataset.accountId;
+    const selected = id !== undefined && selectedAccountIds.has(id);
+    row.classList.toggle('selected', selected);
+    const checkbox = row.querySelector<HTMLInputElement>('.row-check');
+    if (checkbox) checkbox.checked = selected;
+  }
+}
+
+function updateSelectionUi(): void {
+  if (!bulkBarEl) return;
+  const count = selectedAccountIds.size;
+  bulkBarEl.classList.toggle('hidden', count === 0);
+  bulkCountEl.textContent = '已选 ' + count + ' 个账号';
+  bulkDeleteButton.disabled = count === 0;
+  let selectedVisible = 0;
+  for (const id of visibleAccountIds) {
+    if (selectedAccountIds.has(id)) selectedVisible += 1;
+  }
+  selectAllWrapEl.classList.toggle('hidden', visibleAccountIds.length === 0);
+  selectAllCheckboxEl.checked = visibleAccountIds.length > 0 && selectedVisible === visibleAccountIds.length;
+  selectAllCheckboxEl.indeterminate = selectedVisible > 0 && selectedVisible < visibleAccountIds.length;
+}
+
+function setAccountSelected(accountId: string, selected: boolean): void {
+  if (selected) selectedAccountIds.add(accountId);
+  else selectedAccountIds.delete(accountId);
+  const row = visibleRowElements().find((element) => element.dataset.accountId === accountId);
+  if (row) {
+    row.classList.toggle('selected', selected);
+    const checkbox = row.querySelector<HTMLInputElement>('.row-check');
+    if (checkbox) checkbox.checked = selected;
+  }
+  updateSelectionUi();
+}
+
+function selectAllVisible(selected: boolean): void {
+  for (const id of visibleAccountIds) {
+    if (selected) selectedAccountIds.add(id);
+    else selectedAccountIds.delete(id);
+  }
+  applySelectionToRows();
+  updateSelectionUi();
+}
+
+function clearSelection(): void {
+  if (selectedAccountIds.size === 0) return;
+  selectedAccountIds.clear();
+  applySelectionToRows();
+  updateSelectionUi();
+}
+
+async function bulkDeleteSelected(): Promise<void> {
+  if (saveInFlight) return;
+  const ids = state.vault.accounts.filter((account) => selectedAccountIds.has(account.id)).map((account) => account.id);
+  if (ids.length === 0) return;
+  const idSet = new Set(ids);
+  const confirmed = await openDialog({
+    title: '删除所选账号？',
+    body: '将删除选中的 ' + ids.length + ' 个账号，此操作不可撤销。',
+    confirmLabel: '删除 ' + ids.length + ' 个账号',
+    cancelLabel: '取消',
+    danger: true,
+  });
+  if (!confirmed) return;
+  let nextVault: Vault;
+  try {
+    nextVault = validateVault({ schemaVersion: 3, accounts: state.vault.accounts.filter((account) => !idSet.has(account.id)) });
+  } catch (error) {
+    showToast(friendlySaveError(error), 'error');
+    return;
+  }
+  try {
+    await writeStoredVault(nextVault);
+  } catch (error) {
+    showToast('删除失败：' + (error instanceof Error ? error.message : '无法写入本地保险库'), 'error');
+    return;
+  }
+  state.vault = nextVault;
+  if (state.editor?.accountId && idSet.has(state.editor.accountId)) closeEditorNow();
+  for (const id of ids) selectedAccountIds.delete(id);
+  normalizeFilter();
+  renderSidebar();
+  updateHeader();
+  renderList();
+  showToast('已删除 ' + ids.length + ' 个账号', 'success');
+}
+
+function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
+  const previousScroll = scrollBehavior === 'preserve' ? listScrollEl.scrollTop : 0;
   clear(accountListEl);
   const scoped = getScopedAccounts();
   const visible = applySearch(scoped);
   const accounts = state.vault.accounts;
+  visibleAccountIds = visible.map((account) => account.id);
+  const visibleSet = new Set(visibleAccountIds);
+  for (const selectedId of [...selectedAccountIds]) {
+    if (!visibleSet.has(selectedId)) selectedAccountIds.delete(selectedId);
+  }
 
   if (visible.length === 0) {
     let title = '这里还没有账号';
@@ -615,8 +739,9 @@ function renderList(): void {
       action = () => {
         state.query = '';
         searchInputEl.value = '';
+        selectedAccountIds.clear();
         updateHeader();
-        renderList();
+        renderList('top');
         searchInputEl.focus();
       };
     } else {
@@ -633,6 +758,8 @@ function renderList(): void {
         h('button', { type: 'button', class: 'btn ' + (state.query.trim() !== '' && accounts.length > 0 ? 'btn-secondary' : 'btn-primary'), onclick: action }, actionLabel),
       ),
     );
+    listScrollEl.scrollTop = 0;
+    updateSelectionUi();
     return;
   }
 
@@ -649,10 +776,12 @@ function renderList(): void {
       );
     }
     const rows = h('div', { class: 'account-rows' });
-    for (const account of group.accounts) rows.appendChild(buildAccountRow(account));
+    for (const account of group.accounts) rows.appendChild(buildAccountRow(account, selectedAccountIds.has(account.id)));
     section.appendChild(rows);
     accountListEl.appendChild(section);
   }
+  listScrollEl.scrollTop = previousScroll;
+  updateSelectionUi();
 }
 
 function updateDerivedPreview(): void {
@@ -1817,6 +1946,7 @@ async function clearVault(): Promise<void> {
   state.filter = { type: 'all' };
   state.query = '';
   searchInputEl.value = '';
+  selectedAccountIds.clear();
   state.editor = null;
   closeExportMenu();
   setSidebarOpen(false);
@@ -1824,7 +1954,7 @@ async function clearVault(): Promise<void> {
   renderEditor();
   renderSidebar();
   updateHeader();
-  renderList();
+  renderList('top');
   showToast('已清空保险库', 'success');
 }
 
@@ -1854,6 +1984,7 @@ async function deleteAccountById(accountId: string): Promise<void> {
     return;
   }
   state.vault = nextVault;
+  selectedAccountIds.delete(account.id);
   if (state.editor && state.editor.accountId === account.id) closeEditorNow();
   normalizeFilter();
   renderSidebar();
@@ -2064,6 +2195,7 @@ function openImportModal(): void {
     void writeStoredVault(nextVault).then(
       () => {
         state.vault = nextVault;
+        selectedAccountIds.clear();
         close();
         normalizeFilter();
         renderSidebar();
@@ -2210,28 +2342,69 @@ function buildShell(): void {
   ) as HTMLButtonElement;
   searchInputEl.addEventListener('input', () => {
     state.query = searchInputEl.value;
+    selectedAccountIds.clear();
     searchClearEl.classList.toggle('hidden', state.query === '');
     updateHeader();
-    renderList();
+    renderList('top');
   });
   searchClearEl.addEventListener('click', () => {
     state.query = '';
     searchInputEl.value = '';
+    selectedAccountIds.clear();
     searchClearEl.classList.add('hidden');
     updateHeader();
-    renderList();
+    renderList('top');
     searchInputEl.focus();
   });
   resultCountEl = h('span', { class: 'result-count', id: 'result-count' }, '');
+  selectAllCheckboxEl = h('input', {
+    type: 'checkbox',
+    id: 'select-all',
+    onchange: (event: Event) => selectAllVisible((event.target as HTMLInputElement).checked),
+  }) as HTMLInputElement;
+  selectAllWrapEl = h(
+    'label',
+    { class: 'select-all', for: 'select-all', title: '全选当前列表中的账号' },
+    selectAllCheckboxEl,
+    '全选',
+  );
   const toolbar = h(
     'div',
     { class: 'toolbar' },
     h('div', { class: 'search-wrap' }, icon('search', 16), searchInputEl, searchClearEl),
     resultCountEl,
+    selectAllWrapEl,
+  );
+  bulkCountEl = h('span', { class: 'bulk-count', id: 'bulk-count' }, '已选 0 个账号');
+  bulkDeleteButton = h(
+    'button',
+    { type: 'button', class: 'btn btn-ghost-danger btn-sm bulk-delete', onclick: () => void bulkDeleteSelected() },
+    icon('trash', 12),
+    '批量删除',
+  ) as HTMLButtonElement;
+  bulkBarEl = h(
+    'div',
+    { class: 'bulk-bar hidden', id: 'bulk-bar', role: 'region', 'aria-label': '批量操作' },
+    bulkCountEl,
+    h('button', { type: 'button', class: 'btn btn-ghost btn-sm bulk-clear', onclick: clearSelection }, '取消选择'),
+    bulkDeleteButton,
   );
   accountListEl = h('div', { class: 'account-list', id: 'account-list' });
-  const listScroll = h('main', { class: 'list-scroll', id: 'list-scroll' }, accountListEl);
-  const mainColumn = h('div', { class: 'main-column' }, h('div', { class: 'main-top' }, contentHeader, toolbar), listScroll);
+  listScrollEl = h('main', { class: 'list-scroll', id: 'list-scroll' }, accountListEl);
+  let scrollSaveQueued = false;
+  listScrollEl.addEventListener('scroll', () => {
+    if (scrollSaveQueued) return;
+    scrollSaveQueued = true;
+    window.requestAnimationFrame(() => {
+      scrollSaveQueued = false;
+      try {
+        window.sessionStorage.setItem(SCROLL_STORAGE_KEY, String(listScrollEl.scrollTop));
+      } catch {
+        // sessionStorage unavailable: scroll persistence is optional.
+      }
+    });
+  });
+  const mainColumn = h('div', { class: 'main-column' }, h('div', { class: 'main-top' }, contentHeader, toolbar, bulkBarEl), listScrollEl);
 
   editorRegionEl = h('aside', { class: 'editor-region', id: 'editor-region', 'aria-label': '账号编辑面板' });
   const editorBackdrop = h('div', { class: 'editor-backdrop', onclick: () => void attemptCloseEditor() });
@@ -2294,6 +2467,12 @@ async function init(): Promise<void> {
   updateHeader();
   renderList();
   renderEditor();
+  try {
+    const savedScroll = Number(window.sessionStorage.getItem(SCROLL_STORAGE_KEY));
+    if (Number.isFinite(savedScroll) && savedScroll > 0) listScrollEl.scrollTop = savedScroll;
+  } catch {
+    // Ignore unavailable sessionStorage.
+  }
   if (loadError) {
     showToast('读取本地保险库失败：' + (loadError instanceof Error ? loadError.message : '未知错误'), 'error');
   }

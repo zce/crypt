@@ -114,6 +114,7 @@ is committed.
   the first parseable URL; ungrouped accounts last as `无站点`), tags with
   counts. Search covers title, username, URLs/hosts, notes and tags; passwords
   are never searchable or rendered in the list.
+- **Scrolling and batch operations:** the list preserves its scroll position across in-panel re-renders (delete/edit/import) and across a full page reload (stored per tab in `sessionStorage`); changing filter/search resets scroll to top. Every row has a selection checkbox, and the toolbar offers `全选` for the current filtered/searched list. Selecting any row shows a contextual bar (`已选 N 个账号` / `取消选择` / `批量删除`); batch delete confirms with the exact count, removes the selected accounts from IndexedDB, clears selection and keeps the scroll position. Clicking a checkbox never opens the editor.
 - **Clear vault (double confirmation):** the sidebar footer has a `清空保险库` button (disabled when empty). It asks twice (summary with account count, then a final irreversible-action confirmation), clears IndexedDB and returns the panel to the empty state; useful for debugging/resetting.
 - **Editor drawer:** create, edit and delete accounts: title, username, password
   (masked by default with reveal toggle), ordered URLs with live derived
@@ -368,6 +369,15 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   clear-vault double confirmation (cancel on first/second dialog keeps data;
   confirming both clears IndexedDB, resets UI to empty state, disables the
   clear button), zero page errors and zero external requests.
+- **Scroll and batch flow — 13 browser checks passed:** with 40 seeded accounts in a
+  short viewport, row columns align with the new checkbox column; deleting a row
+  keeps `scrollTop` (620 → 620); a full page reload restores the saved scroll
+  (510 → 510); row checkboxes select without opening the editor and show the bulk
+  bar with indeterminate select-all; batch delete confirmation reports the exact
+  count, cancel preserves vault/selection/scroll, confirm removes only the
+  selected accounts, clears selection and hides the bar (keeping scroll at 400);
+  select-all selects all visible rows; `取消选择` clears; changing search clears
+  selection and resets scroll to top; zero page exceptions.
 - **Autofill flow — 13 browser checks passed** with local test hosts mapped to
   127.0.0.1: single match fills username/password/TOTP with zero injected
   elements and no submit; multi-match page leaves fields empty with one hidden
