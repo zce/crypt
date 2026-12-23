@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "accounts": [
     {
       "id": "acct-shop-personal",
@@ -16,9 +16,6 @@
       },
       "urls": [
         "https://shop.example.co.uk/account"
-      ],
-      "hosts": [
-        "shop.example.co.uk"
       ],
       "tags": [
         "personal"
@@ -38,9 +35,6 @@
       },
       "urls": [
         "https://shop.example.co.uk/account"
-      ],
-      "hosts": [
-        "shop.example.co.uk"
       ],
       "notes": "Same username as the personal account; different password and TOTP parameters.",
       "tags": [
@@ -62,9 +56,6 @@
       },
       "urls": [
         "https://mail.example.com/login"
-      ],
-      "hosts": [
-        "mail.example.com"
       ]
     },
     {
@@ -75,10 +66,6 @@
       "urls": [
         "https://example.com/login",
         "https://sso.example.net/auth"
-      ],
-      "hosts": [
-        "example.com",
-        "sso.example.net"
       ],
       "notes": "One login used across example.com (including subdomains) and a second registrable domain, sso.example.net.",
       "tags": [
@@ -99,9 +86,6 @@
       },
       "urls": [
         "https://forum.example.org/login"
-      ],
-      "hosts": [
-        "forum.example.org"
       ]
     },
     {
@@ -111,24 +95,17 @@
       "password": "synthetic-forum-old-pass",
       "urls": [
         "https://forum.example.org/login"
-      ],
-      "hosts": [
-        "forum.example.org"
       ]
     },
     {
       "id": "acct-github-work",
       "title": "GitHub Work",
       "username": "octocat",
-      "email": "octocat@example.com",
       "password": "synthetic-github-pass",
       "urls": [
         "https://github.com/login"
       ],
-      "hosts": [
-        "github.com"
-      ],
-      "notes": "Proton-style account with both username and a distinct email.",
+      "notes": "Proton-style account with a distinct username. Proton's separate email is folded into username only when username is empty (import rule, not a stored field).",
       "tags": [
         "work",
         "git"
@@ -141,9 +118,6 @@
       "password": "synthetic-pages-pass",
       "urls": [
         "https://alice.github.io/login"
-      ],
-      "hosts": [
-        "alice.github.io"
       ]
     },
     {
@@ -161,9 +135,6 @@
       "urls": [
         "https://otp.example/verify"
       ],
-      "hosts": [
-        "otp.example"
-      ],
       "notes": "TOTP-only account: username and password are empty."
     },
     {
@@ -172,8 +143,7 @@
       "username": "alice-local",
       "password": "synthetic-intranet-pass",
       "urls": [],
-      "hosts": [],
-      "notes": "No URL or host scope; stored under the ungrouped bucket and never matched by host."
+      "notes": "No URL; kept in the ungrouped bucket and never matched by host."
     }
   ]
 }

@@ -36,16 +36,16 @@ fixtures, commit messages and this README are in English.
 
 ---
 
-## Design prototype: storage model v2 (in review)
+## Design prototype: storage model v3 (industry-aligned, in review)
 
 Before changing import or autofill policy, the storage model is being prototyped separately (FillPolicy and import are intentionally deferred):
 
-- **Design document**: [`docs/PROTOTYPE.md`](docs/PROTOTYPE.md) — user stories → storage decisions, Account/Vault schema v2, host-scope semantics, derived grouping, industry standards landscape (FIDO CXF/CXP, PSL, RFC 6238/4226, KeePass KDBX) and open questions.
-- **Contract files**: `schema/vault.schema.json` (JSON Schema draft 2020-12, `schemaVersion: 2`), `fixtures/vault.example.json`, `src/prototype/schema.ts`.
+- **Design document**: [`docs/PROTOTYPE.md`](docs/PROTOTYPE.md) — industry-practice decisions for the six storage questions, user stories → storage decisions, Account/Vault schema v3, URL-derived host scopes, derived grouping, standards landscape (FIDO CXF/CXP, PSL, RFC 6238/4226, KeePass KDBX) and remaining notes.
+- **Contract files**: `schema/vault.schema.json` (JSON Schema draft 2020-12, `schemaVersion: 3`), `fixtures/vault.example.json`, `src/prototype/schema.ts`.
 - **Interactive page**: run `npm run prototype` and open `http://127.0.0.1:4173/prototype.html` (or after `npm run build`, open `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`). It shows seven real user stories, the 10-account example vault grouped by derived site (toggle to raw stored account order), and the raw Vault JSON.
 - **Scope**: additive prototype. The 0.2.1 panel, import pipeline and content script below are unchanged.
 
-Core storage idea: `Vault { schemaVersion: 2, accounts: Account[] }` — accounts are the primary records; site grouping is a derived view from the primary host's registrable domain; each account stores its own `hosts[]` match scope (primary first) and reference `urls[]`. Account fields: `id, title, username, email?, password, totp?, urls[], hosts[], notes?, tags?`. Import provenance/history, "conflict" flags and FillPolicy are not stored in this schema.
+Core storage idea (industry-aligned): `Vault { schemaVersion: 3, accounts: Account[] }` — accounts are the primary records; `urls[]` (multiple, primary first) is the single source for derived host scopes and derived site grouping (no stored Site, `hosts[]` or `email`). Account fields: `id, title, username, password, totp?, urls[], notes?, tags?`. Import provenance/history, "conflict" flags and FillPolicy are not stored in this schema. A future CXF/CXP adapter handles interchange.
 
 ---
 
@@ -559,7 +559,7 @@ node scripts/generate-icons.mjs   # regenerate public/icons/*.png
 ```text
 crypt/
 ├── fixtures/                    # synthetic Apple/Proton CSVs + vault.example.json
-├── schema/vault.schema.json     # prototype Vault v2 JSON Schema (accounts-first)
+├── schema/vault.schema.json     # prototype Vault v3 JSON Schema (accounts-first, urls-derived scope)
 ├── docs/PROTOTYPE.md            # schema + fill model design doc / open questions
 ├── public/
 │   ├── manifest.json            # MV3, full-page action, content script, stable key
@@ -594,7 +594,7 @@ crypt/
 
 ```bash
 npm run test
-# 10 test files, 119 tests, all passing (no browser required)
+# 10 test files, 120 tests, all passing (no browser required)
 ```
 
 - `tests/csv.test.ts`: RFC 4180 quotes, commas, escaped quotes, multi-line notes,
@@ -620,11 +620,11 @@ npm run test
   non-secret payload shape.
 - `tests/group.test.ts`: grouping by primary registrable domain, multiple
   accounts/subdomains under one domain, domainless records last, empty vault.
-- `tests/storage-schema.test.ts`: JSON Schema + Ajv agreement on the v2 example
-  vault, rejection of the old sites/schemaVersion-1 shape, normalization, unique
-  ids, required arrays, host-scope normalization and public-suffix rejection,
-  TOTP-only accounts, duplicate-username allowance, host-scope coverage semantics,
-  and derived site grouping (multi-host primary grouping, localhost/IP, URL-only
+- `tests/storage-schema.test.ts`: JSON Schema + Ajv agreement on the v3 example
+  vault, rejection of old shapes (sites/FillPolicy, v1/v2, `email`, `hosts`),
+  normalization, unique ids, required arrays, TOTP-only accounts, duplicate-username
+  allowance, URL → host derivation, host-scope coverage and public-suffix safety,
+  and derived site grouping (first-URL primary grouping, localhost/IP, URL-less
   ungrouped).
 - `tests/vault.test.ts`: payload validation/normalization, import history cap,
   blocked preview rejection.
@@ -687,12 +687,13 @@ credentials). All 77 browser checks passed:
   and extension assets.
 
 The separate storage prototype page was loaded from `dist/` in the same Helium
-build and verified with 14 browser checks: seven user stories + ten accounts, all
+build and verified with 15 browser checks: seven user stories + ten accounts, all
 seven derived site groups in order, two same-username accounts grouped under
-example.co.uk, the multi-host SSO account appearing once under example.com with
-primary-first host chips, Proton-style username+email, TOTP-only account,
-passwords never printed, raw-order view toggle, accounts-first JSON with no
-sites/FillPolicy, no page errors and no external requests.
+example.co.uk, the multi-URL SSO account appearing once under example.com with
+host chips derived from URLs, single-username account plus tags (no email field),
+TOTP-only account, passwords never printed, raw-order view toggle, accounts-first
+JSON v3 with no sites/hosts/email/FillPolicy, no page errors and no external
+requests.
 
 ### Updating offline PSL and icons
 

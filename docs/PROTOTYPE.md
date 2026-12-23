@@ -1,129 +1,146 @@
-# Crypt prototype: storage model v2 (user-story driven)
+# Crypt prototype: storage model v3 (industry-aligned, accounts-first)
 
 Status: **design prototype, not wired into the extension's import or content script**.
-FillPolicy and import design are intentionally out of scope for this round. The
+FillPolicy and import are intentionally out of scope for this round. The
 production 0.2.1 extension is unchanged.
 
 Files:
 
-- `schema/vault.schema.json` — JSON Schema (draft 2020-12), `$id urn:crypt:vault-schema:2`.
-- `src/prototype/schema.ts` — types, validation/normalization, host-scope semantics, derived site grouping.
-- `fixtures/vault.example.json` — synthetic example vault with 10 accounts covering the stories below.
-- `prototype.html` + `src/prototype/` — storage prototype page (grouped vs raw account view + JSON).
-- `tests/storage-schema.test.ts` — JSON Schema/runtime agreement, validation, host scope, grouping.
+- `schema/vault.schema.json` — JSON Schema (draft 2020-12), `$id urn:crypt:vault-schema:3`.
+- `src/prototype/schema.ts` — types, validation/normalization, URL → host scope helpers, derived site grouping.
+- `fixtures/vault.example.json` — synthetic vault with 10 accounts covering the user stories.
+- `prototype.html` + `src/prototype/` — storage prototype page (grouped/raw view + JSON).
+- `tests/storage-schema.test.ts` — JSON Schema/Ajv agreement, validation, derived scope, grouping.
 
 ---
 
-## 1. What changed from prototype v1, and why
+## 1. Decisions taken from industry practice
 
-Prototype v1 stored `Vault { sites: [{ domain, fill: FillPolicy, accounts }] }`.
-Two problems surfaced:
+Password managers differ in details, but the common industry model is clear:
 
-1. FillPolicy was being designed together with storage. That mixed "what is a
-   credential" with "how should autofill behave".
-2. Storing accounts inside a `Site` forced every account to belong to exactly one
-   site object, and made `Site.domain` both the grouping key and the match scope.
-   Real data does not fit that cleanly: one account can have several URLs/hosts,
-   sometimes across registrable domains (SSO, service migrations), and subdomains
-   are often separate applications under the same registrable domain.
+- **Items/credentials are primary storage records.** Bitwarden, 1Password, KeePass,
+  Apple Passwords, Chrome and FIDO CXF all store credential *items*; they do not
+  store a "Site" object as the owning entity. Domain/site views are indexes over
+  items.
+- **One login identifier.** Mainstream tools store a single `username` field on a
+  login (Bitwarden `login.username`, 1Password `username`, Apple `Username`,
+  Chrome `username`, KeePass `UserName`, CXF `basic-auth` credential). A separate
+  `email` field is not a standard credential field; managers that need extra data
+  use notes or custom fields.
+- **URLs are the item's scope.** Bitwarden supports multiple URIs per item (with
+  optional per-URI match detection); 1Password supports multiple websites; CXF
+  gives each item a `scope` with URLs (and Android apps) and tags. Hostnames are
+  derived for matching, not stored as a second independent list.
+- **Multiple URLs / domains stay on one item.** The item is not duplicated per URL
+  or site; autofill considers all of its URLs.
+- **URL-less items are valid.** Logins without URLs are allowed in Bitwarden,
+  1Password, etc.; they simply never match a website.
+- **Organization uses tags/folders/collections, not vaults as part of the item.**
+  CXF items have `tags`; collections group items. KeePass uses groups, Bitwarden
+  folders, Proton vaults. For a single-user browser vault, optional `tags[]` is
+  the lightweight industry-aligned choice; Proton's `vault` column can map to a
+  tag in the import layer.
+- **Interchange formats are adapters, not the internal store.** FIDO CXF/CXP,
+  KDBX or vendor JSON/CSV are import/export boundaries; their schema includes
+  types and metadata (passkeys, cards, files, collections, encryption) that a
+  minimal internal store should not copy wholesale.
 
-Prototype v2 puts **accounts first**:
+Applied to the six open questions:
 
-- `Vault` is just `{ schemaVersion: 2, accounts: Account[] }`.
-- Site grouping is a **derived view** based on each account's primary host.
-- Each account stores its own `hosts[]` match scope (primary first) and raw `urls[]`.
-- FillPolicy, default account and chooser rules are not stored here.
+| # | Question | Decision (industry-aligned) |
+| --- | --- | --- |
+| 1 | Multi-host account grouped only under primary domain? | **Yes. One account record; derived group uses the registrable domain of `urls[0]` only.** All URLs still grant host scope. No duplicate copies in secondary domain groups. |
+| 2 | Keep `email` separately or fold into `username`? | **Single `username` only.** Import rule: use `username`; if empty, fall back to `email`. No core `email` field; a distinct secondary email can later go to notes/custom fields if needed. |
+| 3 | Keep both `urls` and `hosts`? | **`urls[]` only.** Host scopes are derived from URLs when reading; no second stored list that can drift. |
+| 4 | Keep URL-less accounts? | **Keep them**, grouped under derived `无站点`; they never match a host. |
+| 5 | `tags[]` or a dedicated `vault` field? | **Optional `tags[]` only.** Proton vault/folder maps to a tag later; no first-class vault field in core storage. |
+| 6 | CXF alignment approach? | **Independent minimal internal model + future CXF adapter.** Borrow concepts (item with title/tags/URLs, typed TOTP, stable ids), keep CXF/CXP at the interchange boundary. |
 
 ---
 
-## 2. User stories → storage requirements
+## 2. User stories → storage decisions
 
 ### US1 — A single login
-> My GitHub login: title, username/email, password, optional TOTP and notes.
+> My GitHub login: title, username, password, optional TOTP and notes.
 
-**Storage:** one `Account` record; `totp?`, `notes?`, `tags?` optional.
+**Storage:** one `Account`; `totp?`, `notes?`, `tags?` optional; `urls[]` holds login URLs.
 
 ### US2 — Several accounts on the same site, possibly sharing a username
-> At `shop.example.co.uk` I have a personal and a work account. Both log in with
-> `alice@example.com`, but passwords and TOTP parameters differ.
+> At `shop.example.co.uk` I have personal and work accounts, both logging in with
+> `alice@example.com`, with different passwords and TOTP parameters.
 
-**Storage:** accounts are independent records with stable `id` and `title`.
-There is no uniqueness constraint on username, password or title. "Conflict" is
-not a storage concept; duplicate/merge logic belongs to import.
+**Storage:** independent accounts with stable `id` + `title`; no uniqueness on
+username/title/password; no stored "conflict" concept; grouping is derived.
 
 ### US3 — Root domain and subdomains are different applications
 > `mail.example.com` and `forum.example.com` are both under `example.com`, but
-> credentials are not interchangeable. An account saved for `example.com` as a
-> whole should cover its subdomains.
+> credentials are not interchangeable. A saved URL on `example.com` covers its
+> subdomains.
 
-**Storage:** `hosts[]` records match scopes, primary first. A scope covers itself
-and its subdomains; a saved `mail.example.com` does not cover `example.com` or
-`forum.example.com`. Grouping still puts both accounts under the derived
-`example.com` group. See §4 for exact scope semantics.
+**Storage:** `urls[]` is the single source of host scope (see §4). Both accounts
+are derived into the `example.com` group, but their scopes stay distinct:
+`https://mail.example.com/login` covers `mail.example.com` and its subdomains,
+not `example.com` or `forum.example.com`.
 
 ### US4 — One account with several URLs / across registrable domains
-> The same login works on `example.com` and the SSO host `sso.example.net`, or a
-> service moved domains.
+> The same login works on `example.com` and `sso.example.net`, or a service moved
+> domains.
 
-**Storage:** `urls[]` keeps original URLs (primary first); `hosts[]` can contain
-several scopes (primary first). The account is stored once and grouped under the
-registrable domain of `hosts[0]`; secondary hosts/domains are shown inside the
-account. Accounts are never duplicated per URL.
+**Storage:** `urls: ["https://example.com/login", "https://sso.example.net/auth"]`;
+all URLs participate in derived host scope. The account is grouped under the
+registrable domain of the **first** URL (`example.com`); it is not duplicated.
 
 ### US5 — Credentials without a URL
-> Legacy internal logins with no website, or credentials I only keep for lookup.
+> Legacy internal logins with no website, or credentials I keep only for lookup.
 
-**Storage:** `urls: []`, `hosts: []` are valid. The account stays stored and is
-grouped under the derived `无站点` bucket; it never matches a host. A URL can also
-exist for reference while `hosts` is empty (explicitly not matched).
+**Storage:** `urls: []` is valid. No host scope is derived; account is grouped
+under `无站点` and never matched. URLs that cannot be parsed are preserved as
+reference but derive no scope.
 
 ### US6 — TOTP-only accounts / different TOTP parameters
 > Some logins have only a verification code, or TOTP uses SHA256/8 digits/60 s.
 
-**Storage:** `username` and `password` may be empty strings. `totp` is a separate
-typed optional object with `secret`, `algorithm`, `digits`, `period`, `issuer?`,
-`account?`.
+**Storage:** `username` and `password` may be empty; `totp` is a typed optional
+object (`secret`, `algorithm`, `digits`, `period`, `issuer?`, `account?`).
 
 ### US7 — Proton gives both username and email
 > Proton can export `username=octocat` and `email=octocat@example.com`, or only
 > one of them.
 
-**Storage:** `username` is the primary login identifier. `email?` is optional and
-keeps a distinct email so Proton data is not silently lost. (When a source only
-has an email, importers should put it into `username`; no duplicate `email` field.)
-How later fill logic chooses between them is deferred.
+**Storage:** one `username` field. Importers use `username` when present,
+otherwise `email`. The separate email is not a core stored field (consistent with
+Bitwarden/Apple/Chrome/KeePass/CXF basic-auth). If preserving a distinct secondary
+email matters, the import layer can append it to `notes` or a future extension
+field.
 
 ### US8 — Notes and tags
-> Recovery notes, and marking accounts as personal/work/project.
+> Recovery notes, and marking accounts as personal/work/project or Proton vault.
 
-**Storage:** optional `notes` string and optional `tags` string array. There is no
-first-class "vault"/folder field in core storage; Proton vault names can map to
-tags later if useful.
+**Storage:** optional `notes` and optional `tags[]`. No dedicated vault/folder
+field in core storage.
 
 ### US9 — Duplicate rows and import provenance
 > Apple and Proton both contain the same login; the same CSV is imported twice.
 
-**Storage:** accounts have no provider/batch/row/source fields and no import
-history. Storage accepts valid accounts as-is (unique `id` only). Import will
-later need its own bookkeeping outside the account record (or in a separate store)
-to implement merge/snapshot/delete rules.
+**Storage:** no provider/batch/row/source/history fields on accounts. Storage
+accepts any valid accounts (unique `id`); import bookkeeping and merge/snapshot
+rules live outside the account schema.
 
 ---
 
-## 3. Schema v2
+## 3. Schema v3
 
 ```ts
 interface Vault {
-  schemaVersion: 2;
+  schemaVersion: 3;
   accounts: Account[];
 }
 
 interface Account {
   id: string;              // globally unique, stable
-  title: string;           // display label; required, non-empty
-  username: string;        // primary login identifier; may be ""
-  email?: string;          // optional secondary email (distinct from username)
-  password: string;        // may be ""
+  title: string;           // display label, non-empty
+  username: string;        // single primary login identifier; may be "" (TOTP-only)
+  password: string;        // may be "" (TOTP-only)
   totp?: {
     secret: string;        // normalized uppercase Base32, no spaces/padding
     algorithm: 'SHA1' | 'SHA256' | 'SHA512';
@@ -132,118 +149,105 @@ interface Account {
     issuer?: string;
     account?: string;
   };
-  urls: string[];          // reference URLs, primary first; may be []
-  hosts: string[];         // match scopes, primary first; may be []
+  urls: string[];          // login URLs, primary first; may be []; sole source of host scope + grouping
   notes?: string;
   tags?: string[];
 }
 ```
 
-Validation/normalization rules (run time, plus JSON Schema for shape):
+Validation/normalization:
 
-- Unknown properties are rejected; `schemaVersion` must be `2`.
+- Unknown properties are rejected; `schemaVersion` must be `3`.
 - `id` values are unique across `accounts`.
-- `title`, `id`, `email` (when present), `urls` entries, `tags` entries are trimmed
-  non-empty strings; `username` is trimmed (may become empty); `password` is kept
-  byte-for-byte (only type-checked); `notes` is kept as written.
-- `urls` entries are unique after trimming; `tags` entries unique after trimming.
-- `hosts` entries are normalized hostnames (lowercase, punycode, no trailing dot
-  or port), unique, order preserved. Public suffixes (`co.uk`, `github.io`) are
-  rejected; subdomains (`mail.example.com`), registrable domains, `localhost` and
-  IP literals are allowed. URLs are rejected in `hosts`.
-- TOTP is validated/normalized with the existing `normalizeTotpConfig`
-  (friendly case/whitespace accepted for input; invalid secrets/params rejected).
-- No uniqueness constraints on title, username, password, email or hosts across
-  accounts beyond per-account array uniqueness.
+- `id`, `title`, `urls` entries, `tags` entries are trimmed non-empty strings;
+  `username` is trimmed (may become empty); `password` and `notes` are kept as
+  written (password type-checked only).
+- `urls` entries are unique after trimming; order preserved (first URL is
+  primary for grouping). URLs are not required to be parseable at storage level;
+  unparseable URLs are kept as reference and ignored for scope/grouping.
+- `tags` entries are unique after trimming.
+- TOTP is validated/normalized with `normalizeTotpConfig`.
+- No stored `email`, `hosts`, `siteId`, `fill`, provenance or conflict fields.
+- No uniqueness constraints on username, password, title or URL across accounts.
 
-Run-time checks that JSON Schema cannot express (unique ids, host normalization
-and public-suffix rejection, duplicate detection after normalization, TOTP
-normalization) are covered by `tests/storage-schema.test.ts` alongside Ajv
-validation of the JSON Schema.
+JSON Schema covers shape/type/enum/pattern constraints; run-time validation adds
+unique ids, trimming/deduplication, TOTP normalization and host derivation.
 
 ---
 
-## 4. Host scope semantics (stored meaning, not FillPolicy)
+## 4. Derived host scope and site grouping
 
-`hosts[]` is the account's **match scope**, ordered primary first.
+Both are computed from `urls[]`; neither is stored.
 
-```text
-scope covers pageHost  ⇔  pageHost === scope
-                       or (scope is not an IP literal and pageHost endsWith("." + scope))
+### 4.1 Host scope
+
+```ts
+accountHosts(account) = unique normalized hosts from parseable http/https URLs, in URL order
 ```
 
-| Saved scope | Covers | Does not cover |
+```text
+hostCovers(scope, pageHost) ⇔ scope is usable (not a public suffix)
+                             and (pageHost === scope
+                                  or (scope is not an IP literal and pageHost endsWith("." + scope)))
+accountCoversHost(account, pageHost) ⇔ any host in accountHosts(account) covers pageHost
+```
+
+| Derived host | Covers | Does not cover |
 | --- | --- | --- |
-| `example.com` | `example.com`, `login.example.com`, `a.b.example.com` | `example.com.evil.test` |
+| `example.com` | `example.com`, `login.example.com` | `example.com.evil.test` |
 | `mail.example.com` | `mail.example.com`, `login.mail.example.com` | `example.com`, `forum.example.com` |
 | `alice.github.io` | `alice.github.io`, `sub.alice.github.io` | `bob.github.io`, `github.io` |
 | `192.168.1.1` | `192.168.1.1` only | anything else |
 | `localhost` | `localhost` and `*.localhost` | `localhost.evil.test` |
 
-- Multiple hosts are OR-ed: the account is in scope if **any** `hosts[i]` covers the
-  page host. `acct-sso` in the example has `hosts: ["example.com", "sso.example.net"]`.
-- `urls[]` does **not** grant match scope. Importers derive `hosts` from URLs;
-  keeping them separate lets a user later add SSO hosts or explicitly disable
-  matching by clearing `hosts` while keeping the URL as reference.
-- Host scope is stored data semantics only. What to do when several accounts are
-  in scope (fill/choose/off, defaults) is **FillPolicy**, intentionally deferred.
+Public suffixes (`github.io`, `co.uk`) are never usable scopes, even if a URL
+points at one. A URL such as `https://mail.example.com:443/login` normalizes to
+host `mail.example.com` (default port dropped, lowercase ASCII/punycode).
 
----
+This defines stored data semantics only. What to do when several accounts cover
+the page is **FillPolicy**, intentionally deferred.
 
-## 5. Derived site grouping
-
-Grouping is not stored; `groupAccountsBySite(accounts)` computes it:
+### 4.2 Derived site grouping
 
 ```text
-groupKey(account) = primarySiteKey(account)
-  = registrableDomain(hosts[0])   if hosts[0] is a multi-label DNS host
-  = hosts[0]                      if hosts[0] is localhost / single-label / IP literal
-  = null                          if hosts is empty ("无站点")
+primarySiteKey(account) =
+  registrableDomain(hosts[0])   if the first derived host is a multi-label DNS host
+  hosts[0]                      if it is localhost / single-label / IP literal
+  null                          if there is no usable host ("无站点")
 ```
 
-- Groups are sorted by domain; accounts within a group are sorted by title (then id).
-- `null` / `无站点` comes last.
-- An account with `hosts: ["example.com", "sso.example.net"]` appears only under
-  `example.com`; `sso.example.net` is shown as a secondary host chip, not a second
-  group and not a duplicated account.
-- Example fixture groups: `alice.github.io`, `example.co.uk` (2 accounts),
-  `example.com` (2 accounts: Mail + SSO), `example.org` (2 accounts),
-  `github.com`, `otp.example`, `无站点`.
+- Groups sort alphabetically by domain; accounts inside a group sort by title.
+- `无站点` comes last (accounts with no URLs, only unparseable URLs, or only
+  public-suffix hosts).
+- A multi-URL account is grouped **only** under the registrable domain of
+  `urls[0]`; secondary URLs/domains are shown on the card and participate in
+  `accountCoversHost`, not in grouping.
+- Example fixture groups: `alice.github.io` (1), `example.co.uk` (2 same-username
+  accounts), `example.com` (2: Mail + multi-URL SSO), `example.org` (2),
+  `github.com` (1), `otp.example` (1 TOTP-only), `无站点` (1).
 
 ---
 
-## 6. Industry standards: what exists and what applies
+## 5. Industry standards and how Crypt relates
 
-There is **no single industry standard for a password manager's internal vault
-schema**. Internal models differ between 1Password, Bitwarden, KeePass, Proton
-Pass, Apple Passwords, browsers, etc. The relevant standards and de facto
-standards around the edges are:
-
-| Area | Standard / status | Relevance to Crypt |
+| Area | Standard / status | Relevance |
 | --- | --- | --- |
-| Credential interchange | **FIDO Alliance Credential Exchange Format (CXF) 1.0** — Proposed Standard (first published 2025-08-14; errata 2026-03-09); **Credential Exchange Protocol (CXP)** — Working Draft (2024-10-03) | Standard JSON format/protocol for transferring credentials/passkeys/TOTP/etc. between providers (header, accounts, collections, typed items). Intended as an interchange layer, not a required internal storage schema. Useful later as an import/export adapter; too broad (passkeys, SSH keys, cards, etc.) to copy wholesale for our MVP. |
-| Password database format | **KeePass KDBX** (open format, community de facto) | Open encrypted database format supported by KeePass/KeePassXC etc.; not an IETF/ISO standard and not suitable as our browser-extension storage model. |
-| Domain grouping/matching | **Public Suffix List (PSL)** (community-maintained de facto standard, ICANN + PRIVATE sections), eTLD+1 | Authoritative boundary for "same site" grouping and host scope safety; already bundled offline. Not an IETF RFC. |
-| TOTP / HOTP algorithms | **RFC 6238** (TOTP), **RFC 4226** (HOTP), **RFC 4648** (Base32) | Cryptographic standards we implement via WebCrypto. |
-| OTP provisioning URI | `otpauth://` is a **de facto** format (Google Authenticator Key URI); IETF draft `draft-linuxgemini-otpauth-uri` exists (not an RFC) | Parsed/normalized into our typed `totp` object; raw URI is not stored. |
-| Passkeys | W3C WebAuthn + FIDO CTAP | Different credential type; out of scope for this password/TOTP vault. |
-| CSV exports | **No universal standard**; vendor-specific columns | Apple/Proton/etc. each export their own CSV layout. Import adapters are needed regardless; CXF is the emerging standard-backed direction for future secure transfer. |
+| Credential interchange | **FIDO Alliance CXF 1.0** — Proposed Standard (first published 2025-08-14; errata 2026-03-09); **CXP** — Working Draft (2024-10-03) | Standard JSON format/protocol for moving credentials between providers. CXF model: Header → Accounts (credential-owner account with `id/username/email`, collections, items) → Items (`title`, `scope` with URLs/apps, `tags`, `credentials[]` typed as `basic-auth`, `totp`, `note`, `passkey`, etc.). Our `Account` is closer to a CXF **Item** (aggregating basic-auth + optional TOTP), not a CXF Account. Use CXF/CXP as a future boundary adapter; do not copy its full type set into internal storage now. |
+| Password DB format | **KeePass KDBX** (open, community de facto) | Encrypted desktop database format; not an IETF/ISO standard and not our browser storage model. |
+| Domain grouping/matching | **Public Suffix List (PSL)** (ICANN + PRIVATE, community de facto) | Registrable-domain boundary for grouping and host safety; already bundled offline. |
+| TOTP/HOTP | **RFC 6238 / RFC 4226 / RFC 4648** (IETF) | Standard algorithms (WebCrypto implementation). |
+| OTP provisioning URI | `otpauth://` de facto (Google Authenticator Key URI); IETF `draft-linuxgemini-otpauth-uri` (not RFC) | Parsed during import and normalized into typed `totp`; raw URI is not stored. |
+| Passkeys | W3C WebAuthn / FIDO CTAP | Different credential type; out of scope. |
+| CSV exports | No universal standard; vendor layouts | Import adapters remain vendor-specific (Apple/Proton/...). |
 
-Practical position for Crypt:
-
-1. Keep our **internal storage** small, accounts-first, and tailored to our stories
-   (this document). Do not force CXF's broad data model into IndexedDB now.
-2. Keep field meanings compatible with standard concepts (`urls`/`hosts`, typed
-   TOTP, tags, stable ids) so a future **CXF adapter** can map to/from our model.
-3. Use **PSL** for registrable domains (already done) and **RFC 6238/4226 + otpauth
-   normalization** for TOTP (already done).
-4. For CSV import, adapters remain vendor-specific; a CXF/CXP import/export path can
-   be considered later once that ecosystem/tooling is practical for a local
-   extension.
+Conclusion: there is no universal standard for the **internal** vault schema.
+The industry practice is: minimal item-centric storage tailored to the product,
+using standards at the edges (PSL for domains, RFCs for TOTP) and an adapter for
+interchange formats such as CXF/CXP later.
 
 ---
 
-## 7. Prototype page
+## 6. Prototype page
 
 ```bash
 npm run prototype
@@ -253,47 +257,44 @@ npm run prototype
 or after `npm run build`:
 `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`.
 
-It shows:
+Shows:
 
-- Seven user stories and the storage decision for each.
-- Schema v2 summary.
+- Seven user stories and their storage decisions.
+- Schema v3 summary.
 - The 10-account example vault rendered from `vault.accounts`, grouped by derived
-  site by default; unchecking "按站点分组" shows raw stored order.
-- Account cards show title, username, optional email, masked password, TOTP/tag
-  pills, host scope chips (primary marked), reference URLs and notes.
-- The raw `Vault` JSON (`schemaVersion: 2`).
+  site by default; unchecking the toggle shows raw stored order.
+- Account cards: title, username, masked password, TOTP/tag pills, **derived
+  host chips** (primary marked), URL references, notes.
+- Raw `Vault` JSON (`schemaVersion: 3`) with no `sites`, `hosts`, `email`,
+  FillPolicy, or import metadata.
 
-No FillPolicy controls, no fill simulation, no import UI, no persistence.
-
----
-
-## 8. Open questions for review
-
-1. **Grouping with cross-domain hosts**: an account with hosts
-   `["example.com", "sso.example.net"]` is grouped only under the primary
-   (`example.com`). Is that enough, or should it also appear under secondary
-   domains (as a reference)?
-2. **`email` field**: keep a separate optional `email` (Proton-style) as proposed,
-   or collapse to a single `username` string during import?
-3. **`urls` vs `hosts`**: both stored (reference vs match scope) as proposed, or
-   only one of them? Should `hosts` be editable independently later?
-4. **Ungrouped accounts**: `hosts: []` accounts kept under `无站点` (current), or
-   excluded from the vault entirely?
-5. **Tags vs vault/folder**: is optional `tags[]` enough for personal/work/Proton
-   vault grouping, or do you want a dedicated `vault`/`collection` string?
-6. **Timestamps / ordering**: no `createdAt`/`updatedAt` are stored currently;
-   only `hosts[0]` and `urls[0]` are ordered primary-first. Do we need timestamps
-   or an explicit primary-host flag?
-7. **CXF alignment**: keep internal schema independent with a future CXF adapter
-   (recommended), or shape the internal model closer to CXF from the start?
+No persistence, no FillPolicy controls, no import UI.
 
 ---
 
-## 9. Next steps after storage is agreed
+## 7. Remaining questions / notes
 
-1. Freeze storage Schema v2 (adjust fields from feedback above).
-2. Replace the production flat `VaultItem` storage/panel view with this
-   accounts-first model (plaintext IndexedDB, stable extension ID).
-3. Separately design FillPolicy and the fill decision engine on top of `hosts[]`.
-4. Separately design import adapters/planner that produce/update `Account` records
-   (including provenance bookkeeping outside the account schema).
+1. **Secondary email from Proton**: v3 keeps one `username` and drops the separate
+   email field; the import layer should use `email` as fallback when `username`
+   is empty and may put a distinct secondary email into `notes` if you want to
+   preserve it. Confirm this is acceptable.
+2. **Explicit extra match hosts without a URL**: under v3, scope comes only from
+   URLs. If an account needs to match a host with no URL (rare), add a URL under
+   that host or introduce per-URL match rules later as part of FillPolicy.
+3. **Proton vault/folder**: importer can map it to a tag later; no vault field in
+   core storage. Confirm tags are enough.
+4. **Timestamps / favorites / sort order**: not stored currently; grouping uses
+   `urls[0]`, within-group order uses title. Add only when a concrete feature needs
+   them.
+5. **CXF adapter**: deferred until import/export design; field mapping is
+   straightforward (our Account ↔ CXF Item with basic-auth + optional TOTP,
+   `urls[]` ↔ item scope URLs, `tags[]` ↔ item tags).
+
+---
+
+## 8. Next steps after this storage design is accepted
+
+1. Freeze Schema v3 and replace production storage/panel view with it.
+2. Design FillPolicy separately on top of derived host scope (`accountCoversHost`).
+3. Design import adapters/planner that produce/update Account records, with merge
+   provenance kept outside the Account schema.

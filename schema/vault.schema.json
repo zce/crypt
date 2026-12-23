@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:crypt:vault-schema:2",
-  "title": "Crypt Vault Schema v2 (storage prototype, accounts-first)",
-  "description": "Core storage model for Crypt. Accounts are the primary stored records. Site grouping is derived from each account's primary host (registrable domain or exact local/IP host). FillPolicy, import provenance and import history are intentionally not part of this schema.",
+  "$id": "urn:crypt:vault-schema:3",
+  "title": "Crypt Vault Schema v3 (storage prototype, industry-aligned accounts-first)",
+  "description": "Core storage model for Crypt. Accounts are the primary stored records. urls[] is the single source for host scopes and derived site grouping (primary first). FillPolicy, import provenance and import history are intentionally not part of this schema.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,7 +11,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": 2
+      "const": 3
     },
     "accounts": {
       "type": "array",
@@ -75,8 +75,7 @@
         "title",
         "username",
         "password",
-        "urls",
-        "hosts"
+        "urls"
       ],
       "properties": {
         "id": {
@@ -91,12 +90,7 @@
         },
         "username": {
           "type": "string",
-          "description": "Primary login identifier. May be empty for TOTP-only accounts."
-        },
-        "email": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Optional secondary email retained when a source (e.g. Proton) has a distinct email next to username."
+          "description": "Single primary login identifier. May be empty for TOTP-only accounts. Importers use username, falling back to email when username is empty."
         },
         "password": {
           "type": "string",
@@ -112,16 +106,7 @@
             "minLength": 1
           },
           "uniqueItems": true,
-          "description": "Original login URLs for reference, primary first. May be empty. URLs do not by themselves grant a match scope."
-        },
-        "hosts": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "uniqueItems": true,
-          "description": "Normalized host match scopes, primary first (e.g. example.com, mail.example.com, localhost, 192.168.1.1). May be empty for ungrouped accounts. Public suffixes are rejected; one scope covers itself and its subdomains."
+          "description": "Login URLs, primary first. May be empty. The single source for derived host scopes and derived site grouping; hosts are not stored separately."
         },
         "notes": {
           "type": "string"
@@ -132,7 +117,8 @@
             "type": "string",
             "minLength": 1
           },
-          "uniqueItems": true
+          "uniqueItems": true,
+          "description": "Optional labels/tags; importer may map Proton vault or folders to tags instead of a separate vault field."
         }
       }
     }

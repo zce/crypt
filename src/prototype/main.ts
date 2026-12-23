@@ -1,5 +1,5 @@
 import exampleVaultJson from '../../fixtures/vault.example.json';
-import { groupAccountsBySite, primarySiteKey, validateVault } from './schema';
+import { accountHosts, groupAccountsBySite, primarySiteKey, validateVault } from './schema';
 import type { Account, Vault } from './schema';
 
 type Child = Node | string | number | null | undefined | false;
@@ -63,17 +63,17 @@ const STORIES: Array<{ title: string; story: string; conclusion: string }> = [
   {
     title: '主域与子域是不同应用',
     story: 'mail.example.com 和 forum.example.com 同属 example.com，但凭据不通用；example.com 主域则覆盖子域。',
-    conclusion: 'hosts[] 保存匹配范围（主 host 在前）。分组按 primary host 的注册域派生，不把两者混为一个范围。',
+    conclusion: 'urls[] 是唯一范围来源：主域 URL 覆盖子域，mail.example.com 的 URL 不覆盖 example.com。分组仍按首条 URL 的注册域派生。',
   },
   {
     title: '一个账号多个 URL / 跨域',
     story: '同一登录同时用于 example.com 和 sso.example.net，或者服务迁移到新域名。',
-    conclusion: 'urls[] 保留原始链接，hosts[] 可含多个范围；仍只归入 hosts[0] 的主域组，不复制账号。',
+    conclusion: 'urls[] 可多条，主机范围全部从 URL 派生；仍只归入首条 URL 的主域组，不复制账号。',
   },
   {
     title: '无 URL 的凭据',
     story: '老系统、内部工具或只记在密码管理器里的账号没有 URL。',
-    conclusion: 'urls 与 hosts 都可为空；归入派生的“无站点”组，不参与主机匹配。',
+    conclusion: 'urls: [] 合法，不派生任何主机范围；归入派生的“无站点”组，不参与主机匹配。',
   },
   {
     title: '只有 TOTP / 空密码',
@@ -83,7 +83,7 @@ const STORIES: Array<{ title: string; story: string; conclusion: string }> = [
   {
     title: 'Proton 的 username + email',
     story: '一个登录项同时有 username=octocat 和 email=octocat@example.com。',
-    conclusion: 'username 为主登录标识；email 作为可选字段保留，不丢数据。',
+    conclusion: '核心只存单一 username：导入时优先 username，缺失则回退 email；独立邮箱不单独入核心字段。',
   },
   {
     title: '重复数据与来源',
@@ -126,9 +126,6 @@ function buildAccountCard(account: Account): HTMLElement {
   facts.appendChild(
     h('div', { class: 'fact' }, h('span', { class: 'fact-label' }, '用户名'), h('code', {}, account.username || '（空）')),
   );
-  if (account.email !== undefined) {
-    facts.appendChild(h('div', { class: 'fact' }, h('span', { class: 'fact-label' }, '邮箱'), h('code', {}, account.email)));
-  }
   facts.appendChild(
     h(
       'div',
@@ -139,12 +136,13 @@ function buildAccountCard(account: Account): HTMLElement {
   );
   card.appendChild(facts);
 
-  const hostsRow = h('div', { class: 'host-row' }, h('span', { class: 'fact-label' }, 'Hosts'));
-  if (account.hosts.length === 0) {
+  const derivedHosts = accountHosts(account);
+  const hostsRow = h('div', { class: 'host-row' }, h('span', { class: 'fact-label' }, '派生主机'));
+  if (derivedHosts.length === 0) {
     hostsRow.appendChild(h('span', { class: 'muted' }, '无（不参与主机匹配）'));
   } else {
     const chips = h('span', { class: 'host-chips' });
-    account.hosts.forEach((host, index) => {
+    derivedHosts.forEach((host, index) => {
       chips.appendChild(
         h(
           'span',
@@ -194,7 +192,7 @@ function renderAccountsView(): void {
   }
 
   accountsViewEl.appendChild(
-    h('div', { class: 'flat-hint' }, '原始存储顺序（vault.accounts[]）；分组只是从 hosts[0] 派生的视图。'),
+    h('div', { class: 'flat-hint' }, '原始存储顺序（vault.accounts[]）；分组只是从首条 URL 派生的视图。'),
   );
   for (const account of vault.accounts) accountsViewEl.appendChild(buildAccountCard(account));
 }
@@ -222,12 +220,12 @@ function buildPage(): void {
   const schemaCard = h(
     'section',
     { class: 'card' },
-    h('div', { class: 'card-head' }, h('h2', {}, 'Schema v2 摘要'), h('span', { class: 'tag-soft' }, 'accounts-first')),
+    h('div', { class: 'card-head' }, h('h2', {}, 'Schema v3 摘要'), h('span', { class: 'tag-soft' }, 'accounts-first')),
     h(
       'div',
       { class: 'schema-entities' },
-      h('div', { class: 'entity' }, h('code', {}, 'Vault'), h('span', {}, '{ schemaVersion: 2, accounts: Account[] }')),
-      h('div', { class: 'entity' }, h('code', {}, 'Account'), h('span', {}, '{ id, title, username, email?, password, totp?, urls[], hosts[], notes?, tags? }')),
+      h('div', { class: 'entity' }, h('code', {}, 'Vault'), h('span', {}, '{ schemaVersion: 3, accounts: Account[] }')),
+      h('div', { class: 'entity' }, h('code', {}, 'Account'), h('span', {}, '{ id, title, username, password, totp?, urls[], notes?, tags? }')),
       h('div', { class: 'entity' }, h('code', {}, 'Totp'), h('span', {}, '{ secret, algorithm, digits, period, issuer?, account? }')),
     ),
     h(
@@ -237,19 +235,19 @@ function buildPage(): void {
         'p',
         {},
         h('strong', {}, '站点不是存储实体。'),
-        ' 分组由 accounts 派生：取 primary host（hosts[0]）的注册域；没有 hosts 的账号归入“无站点”。',
+        ' 分组由 accounts 派生：取首条可解析 URL 的注册域；没有 URL 的账号归入“无站点”。',
       ),
       h(
         'p',
         {},
-        h('strong', {}, 'urls 只是参考，hosts 才是范围。'),
-        ' urls 保留原始链接；hosts 允许显式扩展（例如 SSO），为空时即使有 URL 也不参与匹配。',
+        h('strong', {}, 'urls 是唯一的范围来源。'),
+        ' 主机名在读取时从 URL 派生，不重复存储；多条 URL 共同参与范围判断，首条决定分组。',
       ),
       h(
         'p',
         {},
-        h('strong', {}, '本轮不存 FillPolicy。'),
-        ' 自动/选择/关闭、默认账号等策略等存储模型定稿后再单独设计，不混入账号记录。',
+        h('strong', {}, '单一 username + 可选 tags。'),
+        ' 按行业惯例，核心字段只有一个登录标识；额外的邮箱或 vault/folder 由以后导入层写入 notes 或映射为 tags。本轮不存 FillPolicy。',
       ),
     ),
   );
@@ -278,7 +276,7 @@ function buildPage(): void {
   const jsonDetails = h(
     'details',
     { class: 'card details-card' },
-    h('summary', {}, '查看示例 Vault JSON（schemaVersion: 2）'),
+    h('summary', {}, '查看示例 Vault JSON（schemaVersion: 3）'),
     h('pre', { class: 'json-view', id: 'vault-json' }, jsonText),
   );
 
@@ -292,14 +290,14 @@ function buildPage(): void {
         'div',
         { class: 'brand-block' },
         h('span', { class: 'brand-mark' }, shieldSvg()),
-        h('div', {}, h('h1', {}, 'Crypt ', h('span', { class: 'proto-tag' }, '原型')), h('p', {}, '账号存储模型 · Schema v2')),
+        h('div', {}, h('h1', {}, 'Crypt ', h('span', { class: 'proto-tag' }, '原型')), h('p', {}, '账号存储模型 · Schema v3')),
       ),
       h('span', { class: 'header-note' }, '仅用于确认怎么存 · FillPolicy 与导入暂不讨论'),
     ),
     h(
       'div',
       { class: 'intro-strip' },
-      '以账号为中心存储；站点分组只是按主 host 派生的视图。每个账号用 hosts 记录可匹配的主机范围，用 urls 保留原始链接。下面用真实用户故事检查这套结构是否够用。',
+      '以账号为中心存储；站点分组和主机范围都从 urls[] 派生，不单独存储。账号只有一个登录标识 username，其余按需用 notes / tags 承载。下面用真实用户故事检查这套结构是否够用。',
     ),
     h(
       'main',
