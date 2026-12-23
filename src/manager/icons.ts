@@ -75,6 +75,10 @@ const ICONS: Record<string, IconShape[]> = {
     { tag: 'rect', attrs: { x: 4, y: 14, width: 6, height: 6, rx: 1 } },
     { tag: 'path', attrs: { d: 'M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z' } },
   ],
+  clipboard: [
+    { tag: 'rect', attrs: { x: 5, y: 5, width: 14, height: 16, rx: 2 } },
+    { tag: 'path', attrs: { d: 'M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 12h6M9 16h4' } },
+  ],
 };
 
 export function icon(name: keyof typeof ICONS | string, size = 16): SVGSVGElement {

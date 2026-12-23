@@ -320,17 +320,20 @@ Layout (adaptive, no fixed max-width, tuned for vaults of 300-500 accounts):
   `otpauth://totp/...` setup link: a link is parsed locally with `parseOtpAuthUri`
   and fills secret, issuer, account label, algorithm, digits and period, with an
   inline status line (or a safe error message for unsupported/malformed links).
-  This relies on the normal browser paste event, so it needs no extra clipboard
-  permission. Because sites usually present TOTP setup as a QR image, the editor
-  also accepts QR images: paste a copied QR image/screenshot (document-level
-  paste event, still no clipboard-read permission) or use `从二维码图片导入` to
-  pick an image file. The image is drawn to a canvas and decoded locally with
-  the bundled jsQR library (`jsqr`, Apache-2.0; manager bundle ~175 KB / ~62 KB
-  gzip) into its `otpauth://` payload (or raw Base32), then fills the same TOTP
-  fields; no QR found or an unsupported image shows an inline error and leaves
-  the draft unchanged. Directly reading clipboard images via
-  `navigator.clipboard.read()` is intentionally not used because it would need an
-  extension permission. The QR dialog renders `otpauth://totp/...` locally as an inline
+  Because sites usually present TOTP setup as a QR image, the editor accepts QR
+  images via the `读取剪贴板` button, a pasted screenshot/image, or the
+  `从二维码图片导入` file picker. `读取剪贴板` uses `navigator.clipboard.read()` to
+  fetch a copied QR image (and any `text/plain` item), falling back to
+  `readText()` for an `otpauth://` link or a Base32 key (raw clipboard text must
+  be at least 16 Base32 characters unless it contains an `otpauth://` link, so
+  ordinary prose is not mistaken for a secret). This is backed by the single
+  `clipboardRead` permission declared in `manifest.json`; nothing reads the
+  clipboard automatically, and permission denial shows a toast without changing
+  the draft. Images (via clipboard, paste event, or file picker) are drawn to a
+  canvas and decoded locally with the bundled jsQR library (`jsqr`, Apache-2.0;
+  manager bundle ~177 KB / ~63 KB gzip) into their `otpauth://` payload (or raw
+  Base32), then fill the same TOTP fields; no QR found or an unsupported image
+  shows an inline error and leaves the draft unchanged. The QR dialog renders `otpauth://totp/...` locally as an inline
   SVG via the dependency-free encoder in `src/manager/qr.ts` (byte mode, EC
   level M, versions 1-40, mask selection); it shows the account identity, scan
   hint and a warning that the QR contains the TOTP secret. Escape, backdrop click
@@ -345,7 +348,7 @@ Layout (adaptive, no fixed max-width, tuned for vaults of 300-500 accounts):
   `crypt.manager.prototype.vault.v3`, seeded from `fixtures/vault.example.json`
   and reset on demand. It never reads or writes the production IndexedDB vault.
 
-Verified in Helium 0.23.4.1 at 1440/800/480 px (69 browser checks): compact
+Verified in Helium 0.23.4.1 at 1440/800/480 px (76 browser checks): compact
 density and icon-only edit action, load/filter/search, edit/save/reload/delete/
 create validation, discard confirmation, TOTP invalid state, unsupported
 `otpauth://` link error, pasted `otpauth://totp/...` URI filling all TOTP fields
@@ -357,13 +360,20 @@ TOTP with an inline error and keeps the draft, selecting a generated QR PNG
 fills secret/issuer/account/algorithm/digits/period with an inline note, toast
 and live 7-digit HMAC-SHA1 code matching Node, pasting a second QR image fills
 SHA512/6-digit/30 s settings with a matching code, and the saved account keeps
-those TOTP fields with a row badge, export CSV/JSON contents and filename
-patterns, reset, responsive drawers/overlay, zero page errors and zero external
-requests. Export formats are covered by 8 unit tests in
-`tests/prototype-export.test.ts`; the QR encoder and image decoder are covered by
-11 unit tests in `tests/manager-qr.test.ts` (QR versions up to 40, UTF-8,
-capacity limit, otpauth URI round-trip, normal/inverted RGBA pixel decoding,
-blank/invalid input).
+those TOTP fields with a row badge. Clipboard API tests use deterministic
+stubs (the native permission prompt is not exercised in headless Helium): a
+denied `clipboard.read()` permission shows a toast without enabling TOTP or
+changing the draft, a clipboard QR image via `clipboard.read()` fills Clip Shop
+SHA256/8-digit/60 s settings with inline note + toast and a live code matching
+Node, unusable clipboard text shows an inline error and preserves fields, and
+clipboard text containing an `otpauth://` link is parsed through the
+`readText()` fallback (Text Shop, SHA1/6-digit/30 s, live code matching Node),
+export CSV/JSON contents and filename patterns, reset, responsive
+drawers/overlay, zero page errors and zero external requests. Export formats
+are covered by 8 unit tests in `tests/prototype-export.test.ts`; the QR encoder
+and image decoder are covered by 11 unit tests in `tests/manager-qr.test.ts`
+(QR versions up to 40, UTF-8, capacity limit, otpauth URI round-trip,
+normal/inverted RGBA pixel decoding, blank/invalid input).
 
 Not included yet (next round): real CSV import into v3 accounts, persistence in
 IndexedDB, wiring into `background.ts`/`content.js`, and FillPolicy.

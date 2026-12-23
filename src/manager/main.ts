@@ -930,6 +930,17 @@ function renderEditor(): void {
           'button',
           {
             type: 'button',
+            class: 'btn btn-secondary btn-sm totp-clipboard-btn',
+            title: '读取剪贴板中的二维码图片或 otpauth 链接',
+            onclick: () => void readTotpFromClipboard(),
+          },
+          icon('clipboard', 14),
+          '读取剪贴板',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
             class: 'btn btn-ghost btn-sm add-totp-btn',
             onclick: () => {
               draft.totpEnabled = true;
@@ -955,7 +966,7 @@ function renderEditor(): void {
       ),
     );
     totpSection.appendChild(imageInput);
-    totpSection.appendChild(h('p', { class: 'totp-import-hint' }, '也可在编辑面板中直接粘贴二维码截图（Ctrl+V）。'));
+    totpSection.appendChild(h('p', { class: 'totp-import-hint' }, '可直接读取剪贴板、粘贴截图（Ctrl+V），或选择二维码图片。'));
   } else {
     const secretInput = h('input', {
       class: 'input mono',
@@ -1129,6 +1140,17 @@ function renderEditor(): void {
       h(
         'div',
         { class: 'totp-image-row' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm totp-clipboard-btn',
+            title: '读取剪贴板中的二维码图片或 otpauth 链接',
+            onclick: () => void readTotpFromClipboard(),
+          },
+          icon('clipboard', 12),
+          '读取剪贴板',
+        ),
         h(
           'button',
           {
@@ -1321,7 +1343,25 @@ async function decodeQrImageBlob(blob: Blob): Promise<string> {
   }
 }
 
-async function importTotpFromQrFile(file: File): Promise<void> {
+function applyImportedTotp(
+  editor: EditorState,
+  config: TotpConfigLike,
+  notePrefix: string,
+  toastMessage: string,
+): void {
+  if (state.editor !== editor) return;
+  if (!editor.draft.totpEnabled) {
+    editor.draft.totpEnabled = true;
+    markEditorDirty();
+  }
+  writeTotpDraft(editor.draft, config);
+  markEditorDirty();
+  renderEditor();
+  setTotpNote(notePrefix + totpSummary(config), 'success');
+  showToast(toastMessage, 'success');
+}
+
+async function importTotpFromQrFile(file: Blob): Promise<void> {
   const editor = state.editor;
   if (!editor) return;
   if (!editor.draft.totpEnabled) {
@@ -1334,15 +1374,134 @@ async function importTotpFromQrFile(file: File): Promise<void> {
     const text = await decodeQrImageBlob(file);
     if (state.editor !== editor) return;
     const config = parseTotpValue(text);
-    writeTotpDraft(editor.draft, config);
-    markEditorDirty();
-    renderEditor();
-    setTotpNote('已从二维码解析：' + totpSummary(config), 'success');
-    showToast('已从二维码识别 TOTP 设置', 'success');
+    applyImportedTotp(editor, config, '已从二维码解析：', '已从二维码识别 TOTP 设置');
   } catch (error) {
     if (state.editor !== editor) return;
     setTotpNote('无法识别二维码：' + (error instanceof Error ? error.message : '图片无效'), 'error');
   }
+}
+
+function parseTotpClipboardText(text: string): TotpConfigLike {
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error('剪贴板文本为空');
+  const match = /otpauth:\/\/[^\s"'<>]+/i.exec(trimmed);
+  if (!match) {
+    // Avoid turning arbitrary clipboard prose into a raw Base32 secret.
+    if (trimmed.replace(/\s+/g, '').length < 16) throw new Error('需要 otpauth:// 链接或至少 16 位的 Base32 密钥');
+    return parseTotpValue(trimmed);
+  }
+  const candidate = match[0].replace(/[),.;，。；）]+$/, '');
+  return parseTotpValue(candidate);
+}
+
+function clipboardErrorMessage(error: unknown): string {
+  if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
+    return '无法读取剪贴板，请允许剪贴板访问权限后重试';
+  }
+  return '无法读取剪贴板' + (error instanceof Error && error.message ? '：' + error.message : '');
+}
+
+async function readTotpFromClipboard(): Promise<void> {
+  const editor = state.editor;
+  if (!editor) return;
+  setTotpNote('正在读取剪贴板…');
+  const showError = (message: string): void => {
+    if (state.editor !== editor) return;
+    if (editor.draft.totpEnabled) setTotpNote('无法从剪贴板解析：' + message, 'error');
+    showToast(message, 'error');
+  };
+  if (!navigator.clipboard) {
+    showError('当前环境不支持读取剪贴板');
+    return;
+  }
+  let readError: unknown = null;
+  let sawImage = false;
+  let imageError: string | null = null;
+  let sawText = false;
+  let textError: string | null = null;
+
+  const tryText = (text: string): TotpConfigLike | null => {
+    if (!text.trim()) return null;
+    sawText = true;
+    try {
+      return parseTotpClipboardText(text);
+    } catch (error) {
+      textError = error instanceof Error ? error.message : '文本无效';
+      return null;
+    }
+  };
+  const succeed = (config: TotpConfigLike): void => {
+    applyImportedTotp(editor, config, '已从剪贴板解析：', '已从剪贴板读取 TOTP 设置');
+  };
+
+  if (typeof navigator.clipboard.read === 'function') {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imageType = item.types.find((type) => type.startsWith('image/'));
+        if (imageType) {
+          sawImage = true;
+          try {
+            const blob = await item.getType(imageType);
+            const decoded = await decodeQrImageBlob(blob);
+            const config = parseTotpValue(decoded);
+            if (state.editor !== editor) return;
+            succeed(config);
+            return;
+          } catch (error) {
+            imageError = error instanceof Error ? error.message : '图片无效';
+          }
+        }
+        if (item.types.includes('text/plain')) {
+          try {
+            const blob = await item.getType('text/plain');
+            const config = tryText(await blob.text());
+            if (config) {
+              if (state.editor !== editor) return;
+              succeed(config);
+              return;
+            }
+          } catch (error) {
+            textError = error instanceof Error ? error.message : '文本无效';
+          }
+        }
+      }
+    } catch (error) {
+      readError = error;
+    }
+  }
+  if (typeof navigator.clipboard.readText === 'function') {
+    try {
+      const text = await navigator.clipboard.readText();
+      const config = tryText(text);
+      if (config) {
+        if (state.editor !== editor) return;
+        succeed(config);
+        return;
+      }
+    } catch (error) {
+      readError = readError ?? error;
+    }
+  }
+  if (state.editor !== editor) return;
+  if (readError && !sawImage && !sawText) {
+    showError(clipboardErrorMessage(readError));
+    return;
+  }
+  if (sawImage && !sawText) {
+    const detail = imageError && imageError !== '图片中没有识别到二维码' ? '：' + imageError : '';
+    showError('剪贴板图片中没有识别到二维码' + detail);
+    return;
+  }
+  if (sawText && !sawImage) {
+    showError('剪贴板文本不是可用的 TOTP 设置：' + (textError ?? '需要 otpauth:// 链接或 Base32 密钥'));
+    return;
+  }
+  if (sawImage && sawText) {
+    showError('剪贴板内容不是可用的 TOTP 设置');
+    return;
+  }
+  showError('剪贴板为空或没有可用的 TOTP 设置');
 }
 
 function draftTotpConfig(draft: AccountDraft): TotpSecret {

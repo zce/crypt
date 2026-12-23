@@ -1,5 +1,8 @@
 {
   "manifest_version": 3,
+  "permissions": [
+    "clipboardRead"
+  ],
   "name": "Crypt",
   "short_name": "Crypt",
   "version": "0.2.1",

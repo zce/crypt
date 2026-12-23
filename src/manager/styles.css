@@ -655,7 +655,7 @@ button:disabled { cursor: not-allowed; }
 .totp-image-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: -2px 0 8px; }
 .totp-image-hint { color: var(--text-3); font-size: 10px; }
 .totp-add-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
-.totp-add-actions .btn { padding-left: 4px; }
+.totp-add-actions .totp-image-btn, .totp-add-actions .add-totp-btn { padding-left: 4px; }
 .totp-import-hint { margin: 5px 0 0; color: var(--text-3); font-size: 10px; line-height: 1.45; }
 .totp-parse-note.success { color: var(--accent); }
 .totp-parse-note.error { color: var(--danger); }

@@ -26,12 +26,13 @@ Since **0.2.0** (and refined in **0.2.1**) Crypt is intentionally much simpler:
   (`crypt-local`). This removes all unlock friction, but it also means anyone who
   can read your browser profile can read the vault. See
   [Security model and threat boundaries](#security-model-and-threat-boundaries).
-- **No network, no permissions, minimal runtime code.** The production 0.2.1
-  import/autofill bundle contains only project code and the offline Public
-  Suffix List data. The experimental management-panel prototype additionally
-  bundles the Apache-2.0 `jsQR` decoder locally so it can recognize pasted or
-  selected QR images without any network access. Manifest V3's default strict
-  CSP is kept, and the extension requests **no permissions**; only its content
+- **No network, minimal permissions.** The production 0.2.1 import/autofill
+  bundle contains only project code and the offline Public Suffix List data.
+  The experimental management-panel prototype additionally bundles the
+  Apache-2.0 `jsQR` decoder locally so it can recognize pasted, selected, or
+  clipboard QR images without network access. Manifest V3's default strict CSP
+  is kept, and the extension declares only one API permission, `clipboardRead`,
+  used by the manager prototype's explicit `读取剪贴板` action; only its content
   script runs on `http/https` pages to make silent autofill possible.
 
 The extension UI is in Simplified Chinese. Source code, comments, tests,
@@ -46,7 +47,7 @@ Before changing import or autofill policy, the storage model is being prototyped
 - **Design document**: [`docs/PROTOTYPE.md`](docs/PROTOTYPE.md) — industry-practice decisions for the six storage questions, user stories → storage decisions, Account/Vault schema v3, URL-derived host scopes, derived grouping, standards landscape (FIDO CXF/CXP, PSL, RFC 6238/4226, KeePass KDBX) and remaining notes.
 - **Contract files**: `schema/vault.schema.json` (JSON Schema draft 2020-12, `schemaVersion: 3`), `fixtures/vault.example.json`, `src/prototype/schema.ts`.
 - **Interactive page**: run `npm run prototype` and open `http://127.0.0.1:4173/prototype.html` (or after `npm run build`, open `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`). It shows seven real user stories, the 10-account example vault grouped by derived site (toggle to raw stored account order), and the raw Vault JSON.
-- **Manager panel prototype**: run `npm run manager` and open `http://127.0.0.1:4173/manager.html` (or `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/manager.html` after `npm run build`). A standalone full-page adaptive management UI over schema v3 sized for large vaults (compact ~36 px account rows, 224 px sidebar, small controls, inline tags): sidebar (all accounts, derived sites, tags), grouped list, search, inline editor drawer for creating/editing/deleting accounts (masked password toggle, ordered URLs with live derived site/host preview, optional TOTP, tags, notes). For accounts with TOTP the editor shows the current code with countdown/progress and copy action, plus a locally generated QR code dialog (offline encoder, no network) for adding the TOTP to a phone authenticator. In the TOTP Secret field you can paste either a raw Base32 key or an `otpauth://totp/...` setup link copied from a website; a pasted link is parsed locally and fills secret, issuer, account label, algorithm, digits and period automatically (no clipboard-read permission needed; unsupported/malformed links show an inline error). Because websites normally show the TOTP setup as a QR image, the editor also accepts a copied QR image/screenshot pasted directly (Ctrl+V, normal paste event without clipboard-read permission) or chosen with `从二维码图片导入`; the bundled offline `jsQR` decoder reads the `otpauth://` payload locally and fills the same fields. If an image has no readable QR code, an inline error is shown and the draft is left unchanged. Export actions produce Apple Passwords CSV and lossless Crypt JSON backup. Prototype edits live in that page's `localStorage`, never in the production vault.
+- **Manager panel prototype**: run `npm run manager` and open `http://127.0.0.1:4173/manager.html` (or `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/manager.html` after `npm run build`). A standalone full-page adaptive management UI over schema v3 sized for large vaults (compact ~36 px account rows, 224 px sidebar, small controls, inline tags): sidebar (all accounts, derived sites, tags), grouped list, search, inline editor drawer for creating/editing/deleting accounts (masked password toggle, ordered URLs with live derived site/host preview, optional TOTP, tags, notes). For accounts with TOTP the editor shows the current code with countdown/progress and copy action, plus a locally generated QR code dialog (offline encoder, no network) for adding the TOTP to a phone authenticator. In the TOTP Secret field you can paste either a raw Base32 key or an `otpauth://totp/...` setup link copied from a website; a pasted link is parsed locally and fills secret, issuer, account label, algorithm, digits and period automatically (no clipboard-read permission needed; unsupported/malformed links show an inline error). Because websites normally show the TOTP setup as a QR image, the editor accepts it in three ways: click `读取剪贴板` (uses `navigator.clipboard.read()` for a copied QR image, falling back to `readText()` for an `otpauth://` link or Base32 key; enabled by the declared `clipboardRead` permission), paste a copied QR image/screenshot directly (Ctrl+V, normal paste event), or choose a saved image with `从二维码图片导入`. The bundled offline `jsQR` decoder reads the `otpauth://` payload locally and fills the same fields. If an image has no readable QR code or the clipboard holds no usable TOTP setup, an inline error is shown and the draft is left unchanged; clipboard text without an `otpauth://` link must be at least 16 Base32 characters so ordinary prose is not mistaken for a secret. Export actions produce Apple Passwords CSV and lossless Crypt JSON backup. Prototype edits live in that page's `localStorage`, never in the production vault.
 - **Scope**: additive prototype. The 0.2.1 panel, import pipeline and content script below are unchanged.
 
 Core storage idea (industry-aligned): `Vault { schemaVersion: 3, accounts: Account[] }` — accounts are the primary records; `urls[]` (multiple, primary first) is the single source for derived host scopes and derived site grouping (no stored Site, `hosts[]` or `email`). Account fields: `id, title, username, password, totp?, urls[], notes?, tags?`. Import provenance/history, "conflict" flags and FillPolicy are not stored in this schema. A future CXF/CXP adapter handles interchange.
@@ -110,8 +111,10 @@ npm run extension-id # prints the stable extension id from manifest "key"
 content scripts pick up the new version. `npm run dev` runs Vite in watch mode.
 
 Helium will show the standard content-script warning that Crypt can read and
-change data on websites. That access is required for automatic filling; Crypt
-itself requests no API permissions.
+change data on websites. That access is required for automatic filling. The
+manifest declares only `clipboardRead`, used when you explicitly click
+`读取剪贴板` in the manager prototype's TOTP editor; nothing reads the clipboard
+automatically.
 
 ### Stable extension ID and `manifest.json` `key`
 
@@ -460,10 +463,12 @@ database is not read or migrated.
   `content_security_policy`, so Chromium applies the default MV3 extension CSP
   (`script-src 'self'; object-src 'self'`). No `unsafe-eval`, no WASM relaxation,
   no inline or remote scripts.
-- **No API permissions.** `permissions` is absent/empty: no `storage`, no
-  `activeTab`, no `scripting`, no `tabs`, no `host_permissions`. Two things work
-  without them: `chrome.action.onClicked` → `chrome.tabs.create({ url: panel.html })`,
-  and the `content_scripts` declaration.
+- **Single `clipboardRead` permission.** `permissions` is exactly
+  `["clipboardRead"]`: used only by the manager prototype's explicit
+  `读取剪贴板` action to read a copied QR image or `otpauth://` link. There is no
+  `storage`, `activeTab`, `scripting`, `tabs` or `host_permissions`;
+  `chrome.action.onClicked` → `chrome.tabs.create({ url: panel.html })` and the
+  `content_scripts` declaration need none of those.
 - **Content script access is the one broad capability.** `content_scripts`
   matches `http://*/*` and `https://*/*` in all frames at `document_idle`. This
   grants host access to those pages (Helium shows the standard "read and change
@@ -483,8 +488,10 @@ database is not read or migrated.
   Values are placed into the DOM via the native setter and `input`/`change`
   events. Any script on the page can, of course, read values once they are in the
   page's own inputs — that is inherent to autofill.
-- **No clipboard use, no logging, minimal UI.** The panel and account chooser
-  never render passwords or TOTP secrets. Single-match pages get no injected DOM
+- **Production panel/autofill: no clipboard use, no logging, minimal UI.** The
+  0.2.1 panel and account chooser never render passwords or TOTP secrets. (The
+  separate manager prototype reads the clipboard only when you click
+  `读取剪贴板` in its TOTP editor.) Single-match pages get no injected DOM
   at all. When 2+ credentials match a login-like page, the content script adds a
   single fixed-position `<crypt-autofill-root>` host with an open Shadow DOM
   containing only the account chooser (titles, usernames, TOTP marker, chip);
@@ -640,8 +647,9 @@ npm run test
 - `tests/vault.test.ts`: payload validation/normalization, import history cap,
   blocked preview rejection.
 - `tests/manifest.test.ts`: MV3 contract, full-page action (no popup), options
-  entry, single content script on `http/https` all frames, no API permissions,
-  default strict CSP, stable key → extension ID, icons.
+  entry, single content script on `http/https` all frames, only
+  `clipboardRead` permission, default strict CSP, stable key → extension ID,
+  icons.
 
 Fixtures are synthetic (`example.com`, `example.org`, `example.co.uk`,
 `example.net`, `alice.github.io`) with no real credentials. Never commit real
@@ -654,8 +662,8 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
 credentials). All 77 browser checks passed:
 
 - Toolbar action click opens `panel.html` as a full page tab (no popup); panel
-  renders the compact empty state, two-card layout, and requests no API
-  permissions.
+  renders the compact empty state, two-card layout, and the manifest declares
+  only `clipboardRead`.
 - Apple CSV import auto-detected: preview 5 new, confirm → 5 listed records grouped
   by registrable domain (`alice.github.io`, `example.co.uk`, `example.com`,
   `example.org`, `无站点`), status message, IndexedDB `crypt-local` plaintext
@@ -707,7 +715,7 @@ JSON v3 with no sites/hosts/email/FillPolicy, no page errors and no external
 requests.
 
 The management panel prototype (`manager.html`) was loaded from `dist/` in the
-same Helium build and verified with 69 browser checks at 1440/800/480 px widths:
+same Helium build and verified with 76 browser checks at 1440/800/480 px widths:
 10 accounts in 7 derived site sections; compact density (36 px rows, 27 px nav
 items, 224 px sidebar, 368 px inline editor, icon-only edit action); sidebar
 site/tag counts and filters; search within filters (passwords not searchable);
@@ -727,8 +735,14 @@ while preserving the draft, picking a generated QR PNG fills secret/issuer/
 account/algorithm/digits/period and shows the inline note + toast with a live
 7-digit code matching an independent Node HMAC-SHA1 computation, pasting a
 second QR image fills different SHA512 settings with a matching 6-digit code,
-and the saved account keeps those TOTP fields with a row badge; reset to
-example data; export menu
+and the saved account keeps those TOTP fields with a row badge; clipboard
+button tests with deterministic clipboard API stubs: denied permission shows a
+toast without enabling TOTP or changing the draft, a clipboard QR image via
+`clipboard.read()` fills fields with inline note + toast and an 8-digit code
+matching Node HMAC-SHA256, unusable clipboard text shows an inline error and
+preserves fields, and clipboard text containing an `otpauth://` link is parsed
+via the `readText()` fallback with a matching 6-digit code; reset to example
+data; export menu
 producing a valid Apple Passwords CSV download (edited account, TOTP URI) and a
 versioned 10-account Crypt JSON backup; collapsed sidebar drawer and right-side
 editor overlay at 800 px; stacked rows without horizontal overflow at 480 px; no
@@ -852,5 +866,7 @@ CSV) have IDs/names/descriptions but no parser or panel entry yet.
 
 Crypt makes no network requests and collects no data. Production 0.2.x code
 has no runtime npm dependencies; the manager prototype bundles jsQR
-(Apache-2.0) locally for offline QR-image recognition. Offline PSL data in
-`src/core/psl-data.ts` is subject to MPL 2.0. See `THIRD_PARTY_NOTICES.md`.
+(Apache-2.0) locally for offline QR-image recognition, and the only API
+permission declared is `clipboardRead` for its explicit `读取剪贴板` action.
+Offline PSL data in `src/core/psl-data.ts` is subject to MPL 2.0. See
+`THIRD_PARTY_NOTICES.md`.
