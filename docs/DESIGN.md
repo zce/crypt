@@ -126,7 +126,10 @@ live TOTP preview/copy/QR dialog, offline QR image decoding (paste, file picker,
 or explicit 读取剪贴板 using the single `clipboardRead` permission and bundled
 Apache-2.0 jsQR), import preview dialog and provider-driven exports. All vault
 writes go through validated `writeStoredVault`; all reads via
-`readStoredVault` (with legacy migration).
+`readStoredVault` (with legacy migration). The sidebar footer offers a
+`清空保险库` action for debugging/reset, guarded by two sequential confirmation
+dialogs (count summary, then irreversible-action confirmation) before clearing
+IndexedDB.
 
 ## 7. Standards landscape
 

@@ -13,7 +13,7 @@ import { buildImportPreview } from '../core/import/planner';
 import type { ImportPreview } from '../core/import/planner';
 import { PROVIDERS, autoDetectProvider } from '../core/providers';
 import type { ProviderId, VaultProvider } from '../core/providers';
-import { readStoredVault, writeStoredVault } from '../core/storage/idb';
+import { clearStoredVault, readStoredVault, writeStoredVault } from '../core/storage/idb';
 import { icon } from './icons';
 import { encodeQr, qrDarkPath } from './qr';
 import { decodeQrImageData } from './qr-decode';
@@ -465,6 +465,18 @@ function renderSidebar(): void {
       'div',
       { class: 'sidebar-footer' },
       h('p', { class: 'sidebar-note' }, '数据以明文保存在本地 IndexedDB，不联网；请妥善保管导出的明文文件。'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'sidebar-clear',
+          title: '删除本地保险库中的全部账号（需两次确认）',
+          disabled: state.vault.accounts.length === 0,
+          onclick: () => void clearVault(),
+        },
+        icon('trash', 12),
+        '清空保险库',
+      ),
     ),
   );
 }
@@ -1773,6 +1785,47 @@ async function saveEditor(): Promise<void> {
   updateHeader();
   renderList();
   showToast(wasCreate ? '已创建账号“' + candidate.title.trim() + '”' : '已保存修改', 'success');
+}
+
+async function clearVault(): Promise<void> {
+  if (saveInFlight) return;
+  const count = state.vault.accounts.length;
+  if (count === 0) return;
+  const first = await openDialog({
+    title: '清空保险库？',
+    body: '将删除本地保险库中的全部 ' + count + ' 个账号，且不会自动备份。',
+    confirmLabel: '继续',
+    cancelLabel: '取消',
+    danger: true,
+  });
+  if (!first) return;
+  const second = await openDialog({
+    title: '再次确认清空',
+    body: '此操作不可撤销。清空后需要重新导入 Crypt 备份或 CSV 文件才能恢复。',
+    confirmLabel: '确认清空',
+    cancelLabel: '取消',
+    danger: true,
+  });
+  if (!second) return;
+  try {
+    await clearStoredVault();
+  } catch (error) {
+    showToast('清空失败：' + (error instanceof Error ? error.message : '无法清空本地保险库'), 'error');
+    return;
+  }
+  state.vault = createEmptyVault();
+  state.filter = { type: 'all' };
+  state.query = '';
+  searchInputEl.value = '';
+  state.editor = null;
+  closeExportMenu();
+  setSidebarOpen(false);
+  applyEditorShell();
+  renderEditor();
+  renderSidebar();
+  updateHeader();
+  renderList();
+  showToast('已清空保险库', 'success');
 }
 
 async function deleteAccountById(accountId: string): Promise<void> {

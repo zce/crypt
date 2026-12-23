@@ -186,6 +186,9 @@ button:disabled { cursor: not-allowed; }
 }
 
 .sidebar-note { margin: 0 0 6px; color: var(--text-3); font-size: 10.5px; line-height: 1.45; }
+.sidebar-clear { display: inline-flex; align-items: center; gap: 4px; margin-top: 1px; padding: 2px 5px 2px 2px; border: 0; border-radius: 5px; background: transparent; color: var(--text-3); font-size: 10.5px; font-weight: 600; line-height: 1.4; }
+.sidebar-clear:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+.sidebar-clear:disabled { opacity: 0.45; }
 .sidebar-reset { padding-left: 2px; padding-right: 6px; }
 
 /* Main column */

@@ -114,6 +114,7 @@ is committed.
   the first parseable URL; ungrouped accounts last as `无站点`), tags with
   counts. Search covers title, username, URLs/hosts, notes and tags; passwords
   are never searchable or rendered in the list.
+- **Clear vault (double confirmation):** the sidebar footer has a `清空保险库` button (disabled when empty). It asks twice (summary with account count, then a final irreversible-action confirmation), clears IndexedDB and returns the panel to the empty state; useful for debugging/resetting.
 - **Editor drawer:** create, edit and delete accounts: title, username, password
   (masked by default with reveal toggle), ordered URLs with live derived
   site/host preview, optional TOTP (secret, algorithm, digits, period, issuer,
@@ -353,7 +354,7 @@ Fixtures are synthetic with no real credentials; never commit real exports.
 Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
 45**:
 
-- **Production panel flow — 35 browser checks passed:** empty production state
+- **Production panel flow — 41 browser checks passed:** empty production state
   (no prototype reset), Apple CSV import preview → 5 accounts persisted as v3 in
   IndexedDB and grouped by derived site (imported URLs canonicalized to origins),
   reload persistence, edit (tag/note/second origin URL/password reveal) saved to
@@ -363,8 +364,10 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   unchanged, id/tags preserved), no-op re-import blocked, unknown CSV/manual
   provider errors, legacy v1 IndexedDB payload migrated to v3, row-level delete
   buttons open the confirmation dialog directly (cancel keeps data; confirm
-  removes account/UI without opening the editor), editor delete still works, zero
-  page errors and zero external requests.
+  removes account/UI without opening the editor), editor delete still works,
+  clear-vault double confirmation (cancel on first/second dialog keeps data;
+  confirming both clears IndexedDB, resets UI to empty state, disables the
+  clear button), zero page errors and zero external requests.
 - **Autofill flow — 13 browser checks passed** with local test hosts mapped to
   127.0.0.1: single match fills username/password/TOTP with zero injected
   elements and no submit; multi-match page leaves fields empty with one hidden
