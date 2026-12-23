@@ -1,63 +1,44 @@
-import type { CsvRecord } from '../csv';
-import type { ImportIssue, ItemSource, TotpConfig } from '../model';
+import type { Account, Vault } from '../schema';
 
-export interface ProviderFieldMapping {
-  /** Canonical item field this CSV column feeds. */
-  field: 'title' | 'urls' | 'username' | 'password' | 'totp' | 'notes' | 'vault';
-  /** Header names (lowercase) accepted for the field. */
-  columns: string[];
-  required: boolean;
-  description: string;
-}
+/** Account candidate produced by an import provider (id optional, e.g. Crypt backup). */
+export type ImportedAccount = Omit<Account, 'id'> & { id?: string };
 
-export interface ProviderContext {
-  batchId: string;
-  importedAt: string;
-  fileName: string;
-  /** Normalized headers of the CSV being parsed. */
-  headers: string[];
-}
-
-/** A canonical-shaped record produced by a provider before vault reconciliation. */
-export interface ParsedProviderItem {
-  title: string;
-  urls: string[];
-  username: string;
-  password: string;
-  totp?: TotpConfig;
-  notes?: string;
-  vault?: string;
-  source: ItemSource;
+export interface ProviderIssue {
+  level: 'warning' | 'error';
+  code: string;
+  message: string;
+  /** 1-based data row (CSV) when applicable. */
+  row?: number;
+  /** 1-based physical line when applicable. */
+  line?: number;
 }
 
 export interface ProviderParseResult {
-  items: ParsedProviderItem[];
-  warnings: ImportIssue[];
-  errors: ImportIssue[];
-  /** Number of data rows rejected (not imported). */
+  accounts: ImportedAccount[];
+  warnings: ProviderIssue[];
+  errors: ProviderIssue[];
+  /** Rows/entries intentionally skipped (e.g. blank CSV rows). */
   skipped: number;
+  /** Number of data rows/entries considered. */
+  rowCount: number;
 }
 
-/**
- * A provider adapter. parse() receives non-empty data records and must never
- * include passwords, TOTP secrets or raw otpauth URIs in issue messages.
- */
-export interface ImportProvider {
-  id: string;
-  displayName: string;
-  version: string;
-  description: string;
-  fields: ProviderFieldMapping[];
-  /** Repository-relative path of the synthetic, versioned fixture. */
-  fixture: string;
-  /** Returns a confidence in [0, 1] for the given CSV header row and sample data. */
-  detect(headers: string[], sampleRows: string[][]): number;
-  parse(rows: CsvRecord[], context: ProviderContext): ProviderParseResult;
-}
+export type ProviderId = 'crypt' | 'apple' | 'chrome';
 
-export interface PlannedProvider {
-  id: string;
+export interface VaultProvider {
+  id: ProviderId;
   displayName: string;
   description: string;
-  status: 'planned';
+  kind: 'json' | 'csv';
+  accept: string;
+  exportFileBase: string;
+  exportExtension: 'json' | 'csv';
+  /** Whether this format can express TOTP secrets; false keeps existing TOTP on update. */
+  importsTotp: boolean;
+  /** Whether this format can express tags; false keeps existing tags on update. */
+  importsTags: boolean;
+  /** Returns a confidence in [0, 1] for the provided file text. */
+  detect(input: string): number;
+  parse(input: string): ProviderParseResult;
+  serialize(vault: Vault): string;
 }

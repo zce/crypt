@@ -1,102 +1,59 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { findAutofillMatches } from '../src/core/autofill/match';
-import { buildImportPreview } from '../src/core/import/preview';
-import { getProvider } from '../src/core/providers';
-import { applyImportToPayload, createEmptyPayload } from '../src/core/vault';
-import type { VaultItem } from '../src/core/model';
+import type { Account } from '../src/core/schema';
 
-function fixture(name: string): string {
-  return readFileSync(new URL('../fixtures/' + name, import.meta.url), 'utf8');
+function account(id: string, title: string, urls: string[], username = 'alice'): Account {
+  return { id, title, username, password: 'pw-' + id, urls };
 }
 
-function buildItems(): VaultItem[] {
-  const apple = getProvider('apple')!;
-  const proton = getProvider('proton')!;
-  const first = buildImportPreview({ text: fixture('apple-sample.csv'), fileName: 'apple.csv', provider: apple, existingItems: [], batchId: 'a', importedAt: '2026-01-01T00:00:00.000Z' });
-  const payload = applyImportToPayload(createEmptyPayload('2026-01-01T00:00:00.000Z'), first, '2026-01-01T00:00:00.000Z');
-  const second = buildImportPreview({ text: fixture('proton-sample.csv'), fileName: 'proton.csv', provider: proton, existingItems: payload.items, batchId: 'p', importedAt: '2026-01-02T00:00:00.000Z' });
-  return second.items!;
-}
+describe('schema v3 host-scope autofill matching', () => {
+  const accounts: Account[] = [
+    account('apex', 'Example Apex', ['https://example.com/login']),
+    account('mail', 'Mail', ['https://mail.example.com/login']),
+    account('forum', 'Forum', ['https://forum.example.com/login']),
+    account('sso', 'SSO', ['https://example.com/login', 'https://sso.example.net/auth']),
+    account('pages', 'Alice Pages', ['https://alice.github.io/login']),
+    account('ip', 'Router', ['http://192.168.1.1/admin']),
+    account('local', 'Local Dev', ['http://localhost:3000/login']),
+    account('nourl', 'No URL', []),
+    account('badurl', 'Bad URL', ['not a url at all !!!']),
+    account('suffix', 'Public Suffix', ['https://github.io/login']),
+  ];
 
-describe('silent autofill matching', () => {
-  const items = buildItems();
-
-  it('returns only non-secret autofill fields for an exact host match', () => {
-    const matches = findAutofillMatches(items, 'https://mail.example.com/login?next=/inbox');
-    expect(matches.map((match) => match.title)).toEqual(['Example Mail']);
-    expect(matches[0]).toMatchObject({
-      username: 'alice@example.com',
-      password: 'synthetic-apple-mail-1',
-      hasTotp: true,
-      score: 3,
-    });
-    expect(matches[0]).not.toHaveProperty('totp');
-    expect(matches[0]).not.toHaveProperty('notes');
-    expect(JSON.stringify(matches)).not.toContain('JBSWY3DPEHPK3PXP');
+  it('matches exact hosts and subdomains covered by a saved host', () => {
+    expect(findAutofillMatches(accounts, 'https://example.com/signin').map((entry) => entry.id)).toEqual(['apex', 'sso']);
+    expect(findAutofillMatches(accounts, 'https://login.example.com/').map((entry) => entry.id)).toEqual(['apex', 'sso']);
+    expect(findAutofillMatches(accounts, 'https://mail.example.com/login').map((entry) => entry.id)).toEqual(['mail', 'apex', 'sso']);
+    expect(findAutofillMatches(accounts, 'https://sso.example.net/auth').map((entry) => entry.id)).toEqual(['sso']);
   });
 
-  it('matches any host of a merged multi-URL item and subdomains of a saved host', () => {
-    expect(findAutofillMatches(items, 'https://login.mail.example.com/signin').map((m) => [m.title, m.score])).toEqual([['Example Mail', 2]]);
-    const forum = findAutofillMatches(items, 'https://www.example.community/welcome');
-    expect(forum.map((m) => m.title)).toEqual(['Example Forum']);
-    expect(forum[0]).toMatchObject({ score: 3, hasTotp: false });
-    expect(findAutofillMatches(items, 'https://forum.example.org/login').map((m) => m.title)).toEqual(['Example Forum']);
-    expect(findAutofillMatches(items, 'https://mail.example.com/login')[0]!.score).toBe(3);
+  it('does not match siblings, unrelated sites, public suffixes or URL-less accounts', () => {
+    expect(findAutofillMatches(accounts, 'https://deep.mail.example.com/').map((entry) => entry.id)).toEqual(['mail', 'apex', 'sso']);
+    expect(findAutofillMatches(accounts, 'https://other.example.com/').map((entry) => entry.id)).toEqual(['apex', 'sso']);
+    expect(findAutofillMatches(accounts, 'https://evil-example.com/')).toEqual([]);
+    expect(findAutofillMatches(accounts, 'https://example.com.evil.test/')).toEqual([]);
+    expect(findAutofillMatches(accounts, 'https://bob.github.io/')).toEqual([]);
+    expect(findAutofillMatches(accounts, 'https://github.io/')).toEqual([]);
+    expect(findAutofillMatches(accounts, 'https://alice.github.io/login').map((entry) => entry.id)).toEqual(['pages']);
+    expect(findAutofillMatches(accounts, 'file:///etc/passwd')).toEqual([]);
+    expect(findAutofillMatches(accounts, 'chrome://extensions')).toEqual([]);
   });
 
-  it('returns both sides of a stored conflict in deterministic order', () => {
-    const matches = findAutofillMatches(items, 'https://shop.example.co.uk/account');
-    expect(matches.map((m) => m.title)).toEqual(['Example Shop', 'Example Shop (Proton)']);
-    expect(matches.map((m) => m.score)).toEqual([3, 3]);
-    expect(matches.map((m) => m.password)).toEqual(['synthetic-shop-pass,with "quotes"', 'synthetic-proton-shop-2']);
-    expect(matches.every((m) => m.hasTotp)).toBe(true);
+  it('matches IP and localhost scopes strictly and orders exact matches before parents', () => {
+    expect(findAutofillMatches(accounts, 'http://192.168.1.1/admin').map((entry) => entry.id)).toEqual(['ip']);
+    expect(findAutofillMatches(accounts, 'http://192.168.1.2/admin')).toEqual([]);
+    expect(findAutofillMatches(accounts, 'http://localhost:8080/x').map((entry) => entry.id)).toEqual(['local']);
+    expect(findAutofillMatches(accounts, 'http://localhost.evil.test/')).toEqual([]);
+    const ordered = findAutofillMatches(
+      [account('a', 'Zeta', ['https://example.com']), account('b', 'Alpha', ['https://example.com']), account('c', 'Exact', ['https://login.example.com'])],
+      'https://login.example.com/',
+    );
+    expect(ordered.map((entry) => entry.id)).toEqual(['c', 'b', 'a']);
   });
 
-  it('respects PSL boundaries for private suffixes such as github.io', () => {
-    expect(findAutofillMatches(items, 'https://alice.github.io/login').map((m) => m.title)).toEqual(['GitHub Pages Site']);
-    expect(findAutofillMatches(items, 'https://sub.alice.github.io/login').map((m) => m.title)).toEqual(['GitHub Pages Site']);
-    expect(findAutofillMatches(items, 'https://bob.github.io/login')).toEqual([]);
-    expect(findAutofillMatches(items, 'https://github.io/login')).toEqual([]);
-  });
-
-  it('never matches items without hosts, unsupported schemes, unrelated sites or looser sibling/parent domains', () => {
-    expect(findAutofillMatches(items, 'https://intranet.other.example/')).toEqual([]);
-    // Saved mail.example.com must not auto-fill on the apex or on a sibling subdomain.
-    expect(findAutofillMatches(items, 'https://example.com/login')).toEqual([]);
-    expect(findAutofillMatches(items, 'https://forum.example.com/login')).toEqual([]);
-    expect(findAutofillMatches(items, 'https://shop.example.co.uk.attacker.test/')).toEqual([]);
-    expect(findAutofillMatches(items, 'chrome://settings')).toEqual([]);
-    expect(findAutofillMatches(items, 'about:blank')).toEqual([]);
-    expect(findAutofillMatches(items, 'https://unrelated.example/')).toEqual([]);
-  });
-
-  it('matches exact IP/localhost hosts without a registrable domain', () => {
-    const localItem: VaultItem = {
-      id: 'router',
-      title: 'Router',
-      urls: ['http://192.168.1.1/login'],
-      hosts: ['192.168.1.1'],
-      registrableDomains: [],
-      username: 'admin',
-      password: 'pw',
-      source: { provider: 'apple', batchId: 'b', row: 1, importedAt: '2026-01-01T00:00:00.000Z' },
-      sources: [{ provider: 'apple', batchId: 'b', row: 1, importedAt: '2026-01-01T00:00:00.000Z' }],
-    };
-    expect(findAutofillMatches([localItem], 'http://192.168.1.1/login')).toEqual([
-      { id: 'router', title: 'Router', username: 'admin', password: 'pw', hasTotp: false, score: 3 },
-    ]);
-    expect(findAutofillMatches([localItem], 'http://192.168.1.2/login')).toEqual([]);
-  });
-
-  it('prefers exact-host matches over parent-domain matches', () => {
-    const base = { urls: [], registrableDomains: ['example.com'], password: 'pw', sources: [] as VaultItem['sources'], source: { provider: 'apple', batchId: 'b', row: 1, importedAt: '2026-01-01T00:00:00.000Z' } };
-    const broad: VaultItem = { ...base, id: 'broad', title: 'Broad', hosts: ['example.com'], username: 'a' };
-    const exact: VaultItem = { ...base, id: 'exact', title: 'Exact', hosts: ['login.example.com'], username: 'b' };
-    expect(findAutofillMatches([broad, exact], 'https://login.example.com/').map((m) => [m.title, m.score])).toEqual([
-      ['Exact', 3],
-      ['Broad', 2],
-    ]);
-    expect(findAutofillMatches([exact], 'https://example.com/')).toEqual([]);
+  it('keeps cross-domain multi-URL accounts in every covered host and ignores port/scheme differences', () => {
+    const matches = findAutofillMatches(accounts, 'http://sso.example.net:8443/auth');
+    expect(matches.map((entry) => entry.id)).toEqual(['sso']);
+    expect(findAutofillMatches([], 'https://example.com')).toEqual([]);
   });
 });

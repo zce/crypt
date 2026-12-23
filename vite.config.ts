@@ -17,8 +17,6 @@ export default defineConfig({
         panel: root + 'panel.html',
         background: root + 'src/background.ts',
         content: root + 'src/content/autofill.ts',
-        prototype: root + 'prototype.html',
-        manager: root + 'manager.html',
       },
       output: {
         entryFileNames: '[name].js',

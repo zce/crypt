@@ -4,7 +4,7 @@ import { readStoredVault } from './core/storage/idb';
 
 /**
  * Minimal MV3 service worker:
- * - toolbar click (or the extension options entry) opens the full-page panel;
+ * - toolbar click opens the full-page panel;
  * - content scripts ask for site-matched credentials and fresh TOTP codes.
  * The worker never logs or transmits vault data; all messages are local.
  */
@@ -23,15 +23,15 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   if (type === MSG_GET_MATCHES) {
     void (async () => {
       try {
-        const payload = await readStoredVault();
-        const matches = payload ? findAutofillMatches(payload.items, sender.url ?? '') : [];
+        const vault = await readStoredVault();
+        const matches = findAutofillMatches(vault.accounts, sender.url ?? '');
         sendResponse({
-          matches: matches.map(({ id, title, username, password, hasTotp }) => ({
-            id,
-            title,
-            username,
-            password,
-            hasTotp,
+          matches: matches.map((account) => ({
+            id: account.id,
+            title: account.title,
+            username: account.username,
+            password: account.password,
+            hasTotp: Boolean(account.totp),
           })),
         });
       } catch {
@@ -49,18 +49,13 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
           sendResponse({ code: null });
           return;
         }
-        const payload = await readStoredVault();
-        if (!payload) {
+        const vault = await readStoredVault();
+        const account = findAutofillMatches(vault.accounts, sender.url ?? '').find((entry) => entry.id === id);
+        if (!account?.totp) {
           sendResponse({ code: null });
           return;
         }
-        const match = findAutofillMatches(payload.items, sender.url ?? '').find((entry) => entry.id === id);
-        const item = payload.items.find((entry) => entry.id === id);
-        if (!match || !item?.totp) {
-          sendResponse({ code: null });
-          return;
-        }
-        const snapshot = await generateTotpNow(item.totp);
+        const snapshot = await generateTotpNow(account.totp);
         sendResponse({ code: snapshot.code, period: snapshot.period, remainingSeconds: snapshot.remainingSeconds });
       } catch {
         sendResponse({ code: null });

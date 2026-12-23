@@ -191,6 +191,24 @@ export function parseTotpValue(value: string): TotpConfig {
   return normalizeTotpConfig({ secret: normalizeBase32Secret(trimmed) });
 }
 
+/** Builds an otpauth://totp/... provisioning URI from a stored TOTP configuration. */
+export function toOtpAuthUri(
+  totp: Pick<TotpConfig, 'secret' | 'algorithm' | 'digits' | 'period'> & { issuer?: string; account?: string },
+  fallbackAccount = '',
+): string {
+  const labelAccount = totp.account?.trim() || fallbackAccount.trim() || 'account';
+  const label = totp.issuer
+    ? encodeURIComponent(totp.issuer) + ':' + encodeURIComponent(labelAccount)
+    : encodeURIComponent(labelAccount);
+  const params = new URLSearchParams();
+  params.set('secret', totp.secret);
+  if (totp.issuer) params.set('issuer', totp.issuer);
+  params.set('algorithm', totp.algorithm);
+  params.set('digits', String(totp.digits));
+  params.set('period', String(totp.period));
+  return 'otpauth://totp/' + label + '?' + params.toString();
+}
+
 export interface TotpSnapshot {
   code: string;
   counter: number;

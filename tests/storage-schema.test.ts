@@ -11,8 +11,8 @@ import {
   SchemaError,
   validateVault,
   VAULT_SCHEMA_VERSION,
-} from '../src/prototype/schema';
-import type { Account, Vault } from '../src/prototype/schema';
+} from '../src/core/schema';
+import type { Account, Vault } from '../src/core/schema';
 
 const exampleRaw: unknown = JSON.parse(readFileSync(new URL('../fixtures/vault.example.json', import.meta.url), 'utf8'));
 const jsonSchema = JSON.parse(readFileSync(new URL('../schema/vault.schema.json', import.meta.url), 'utf8'));

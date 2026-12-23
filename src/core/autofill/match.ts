@@ -1,60 +1,43 @@
+import { accountCoversHost, accountHosts } from '../schema';
+import type { Account } from '../schema';
 import { parseUrl } from '../domain';
-import type { ParsedUrlInfo } from '../domain';
-import type { VaultItem } from '../model';
 
-export interface AutofillMatch {
-  id: string;
-  title: string;
-  username: string;
-  password: string;
-  hasTotp: boolean;
-  /** 3 = exact host, 2 = page host is a subdomain of a saved host. */
-  score: number;
+interface ScoredAccount {
+  account: Account;
+  specificity: number;
+  exact: boolean;
 }
 
 /**
- * Silent autofill uses stricter host matching than import identity:
- * - exact hostname match (score 3), or
- * - the page hostname is a subdomain of a saved host (score 2), so a saved
- *   example.com covers login.example.com.
- * A saved mail.example.com does NOT cover example.com or another subdomain
- * (forum.example.com); this avoids filling a credential into a different
- * service that merely shares the registrable domain.
+ * Returns accounts whose saved URL hosts cover the page URL host.
+ * Semantics: a saved host covers itself and its subdomains; IPs match exactly;
+ * public suffixes never match; cross-domain secondary URLs participate.
+ * Ordering: exact host match first, then longest matched host, then title/id.
  */
-function hostMatchStrength(item: Pick<VaultItem, 'hosts'>, page: Pick<ParsedUrlInfo, 'host'>): number {
-  let best = 0;
-  for (const host of item.hosts) {
-    if (host === page.host) return 3;
-    if (!host.startsWith('[') && !page.host.startsWith('[') && page.host.endsWith('.' + host)) best = Math.max(best, 2);
+export function findAutofillMatches(accounts: readonly Account[], pageUrl: string): Account[] {
+  const page = parseUrl(pageUrl);
+  if (!page) return [];
+  const scored: ScoredAccount[] = [];
+  for (const account of accounts) {
+    if (!accountCoversHost(account, page.host)) continue;
+    let specificity = 0;
+    let exact = false;
+    for (const scope of accountHosts(account)) {
+      if (scope === page.host) {
+        exact = true;
+        specificity = Math.max(specificity, scope.length);
+      } else if (page.host.endsWith('.' + scope)) {
+        specificity = Math.max(specificity, scope.length);
+      }
+    }
+    scored.push({ account, specificity, exact });
   }
-  return best;
-}
-
-/**
- * Finds credentials whose hosts match the frame URL sent by a content script.
- * TOTP secrets, notes and other vault fields are intentionally not returned.
- */
-export function findAutofillMatches(items: VaultItem[], pageUrl: string): AutofillMatch[] {
-  const parsed = parseUrl(pageUrl);
-  if (!parsed) return [];
-  const matched: AutofillMatch[] = [];
-  for (const item of items) {
-    const score = hostMatchStrength(item, parsed);
-    if (score <= 0) continue;
-    matched.push({
-      id: item.id,
-      title: item.title,
-      username: item.username,
-      password: item.password,
-      hasTotp: Boolean(item.totp),
-      score,
-    });
-  }
-  matched.sort(
-    (a, b) =>
-      b.score - a.score ||
-      a.title.localeCompare(b.title, 'zh-Hans-CN', { sensitivity: 'base' }) ||
-      a.id.localeCompare(b.id),
-  );
-  return matched;
+  scored.sort((a, b) => {
+    if (a.exact !== b.exact) return a.exact ? -1 : 1;
+    if (a.specificity !== b.specificity) return b.specificity - a.specificity;
+    const title = a.account.title.localeCompare(b.account.title, 'en', { sensitivity: 'base' });
+    if (title !== 0) return title;
+    return a.account.id.localeCompare(b.account.id);
+  });
+  return scored.map((entry) => entry.account);
 }

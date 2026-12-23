@@ -1,8 +1,8 @@
 import jsQR from 'jsqr';
 import { describe, expect, it } from 'vitest';
-import { encodeQr, qrDarkPath } from '../src/manager/qr';
-import { decodeQrImageData } from '../src/manager/qr-decode';
-import { toOtpAuthUri } from '../src/prototype/export';
+import { encodeQr, qrDarkPath } from '../src/panel/qr';
+import { decodeQrImageData } from '../src/panel/qr-decode';
+import { toOtpAuthUri } from '../src/core/totp';
 
 function renderRgba(modules: boolean[][], scale = 4, border = 4): { data: Uint8ClampedArray; width: number } {
   const size = modules.length;

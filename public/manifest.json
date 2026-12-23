@@ -5,8 +5,8 @@
   ],
   "name": "Crypt",
   "short_name": "Crypt",
-  "version": "0.2.1",
-  "description": "本地密码与验证码自动填充：完整页面管理 CSV 导入，网页中静默填充，无网络请求。",
+  "version": "0.3.0",
+  "description": "本地密码与验证码自动填充：完整页面管理、多来源导入导出、网页中静默填充，无网络请求。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAw6EIueM6uoh1gO5eY3MFk/GntTCTYMLuNrX8soUpsXrqCjWXcpEo+TStxRhDPuR6jz0Of/VIR4tGeJ7b67UV08CCgMauM3/HFkyJTSGRczZhwea6pKlgkCNRRRws4SdBrfCR3Qx+pn0+JzhhW7PsLDkMyfhxhPThQgsB3i6bfwt+/UWWmDGGbzNMUe/dOtYV0yjaSycqROIPHBUnqUd4FnbqQZ8AXU43tMnZyPKtLMu00WF+ReBmvNo9q1kcU4+AtY6JBFcMvvKVpMOwv6ABrSc0luUiddBQ3nwk+RO+L3hKlEGkwBDfcSkxySmoctYePwcDTNGzNqTOmCYWI1C7NQIDAQAB",
   "minimum_chrome_version": "120",
   "background": {

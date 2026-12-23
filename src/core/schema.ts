@@ -1,7 +1,7 @@
-import { parseUrl, normalizeHost } from '../core/domain';
-import { getRegistrableDomain } from '../core/psl';
-import { normalizeTotpConfig, TotpError } from '../core/totp';
-import type { TotpAlgorithm } from '../core/model';
+import { parseUrl, normalizeHost } from './domain';
+import { getRegistrableDomain } from './psl';
+import { normalizeTotpConfig, TotpError } from './totp';
+import type { TotpAlgorithm } from './model';
 
 export const VAULT_SCHEMA_VERSION = 3 as const;
 export const UNGROUPED_LABEL = '无站点';

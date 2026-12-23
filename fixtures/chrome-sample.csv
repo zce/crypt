@@ -1,0 +1,4 @@
+name,url,username,password,note
+Example Mail,https://mail.example.com/login,alice@example.com,synthetic-chrome-mail,"Primary mail account."
+Example Forum,https://forum.example.org/login,Alice@Example.com,"synthetic-chrome-pass, with ""quotes""",
+Intranet Legacy,,alice-local,synthetic-chrome-intranet,"No URL on purpose."

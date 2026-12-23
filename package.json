@@ -1,6 +1,6 @@
 {
   "name": "crypt",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Local-only password and TOTP autofill for Helium (Chromium MV3) with a full-page import panel.",
   "type": "module",
@@ -10,9 +10,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "extension-id": "node scripts/extension-id.mjs",
-    "prototype": "vite --host 127.0.0.1 --port 4173 --open /prototype.html",
-    "manager": "vite --host 127.0.0.1 --port 4173 --open /manager.html"
+    "extension-id": "node scripts/extension-id.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
