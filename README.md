@@ -26,10 +26,13 @@ Since **0.2.0** (and refined in **0.2.1**) Crypt is intentionally much simpler:
   (`crypt-local`). This removes all unlock friction, but it also means anyone who
   can read your browser profile can read the vault. See
   [Security model and threat boundaries](#security-model-and-threat-boundaries).
-- **No runtime dependencies.** The extension bundle contains only project code
-  and the offline Public Suffix List data. Manifest V3's default strict CSP is
-  kept, and the extension requests **no permissions**; only its content script
-  runs on `http/https` pages to make silent autofill possible.
+- **No network, no permissions, minimal runtime code.** The production 0.2.1
+  import/autofill bundle contains only project code and the offline Public
+  Suffix List data. The experimental management-panel prototype additionally
+  bundles the Apache-2.0 `jsQR` decoder locally so it can recognize pasted or
+  selected QR images without any network access. Manifest V3's default strict
+  CSP is kept, and the extension requests **no permissions**; only its content
+  script runs on `http/https` pages to make silent autofill possible.
 
 The extension UI is in Simplified Chinese. Source code, comments, tests,
 fixtures, commit messages and this README are in English.
@@ -43,7 +46,7 @@ Before changing import or autofill policy, the storage model is being prototyped
 - **Design document**: [`docs/PROTOTYPE.md`](docs/PROTOTYPE.md) — industry-practice decisions for the six storage questions, user stories → storage decisions, Account/Vault schema v3, URL-derived host scopes, derived grouping, standards landscape (FIDO CXF/CXP, PSL, RFC 6238/4226, KeePass KDBX) and remaining notes.
 - **Contract files**: `schema/vault.schema.json` (JSON Schema draft 2020-12, `schemaVersion: 3`), `fixtures/vault.example.json`, `src/prototype/schema.ts`.
 - **Interactive page**: run `npm run prototype` and open `http://127.0.0.1:4173/prototype.html` (or after `npm run build`, open `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/prototype.html`). It shows seven real user stories, the 10-account example vault grouped by derived site (toggle to raw stored account order), and the raw Vault JSON.
-- **Manager panel prototype**: run `npm run manager` and open `http://127.0.0.1:4173/manager.html` (or `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/manager.html` after `npm run build`). A standalone full-page adaptive management UI over schema v3 sized for large vaults (compact ~36 px account rows, 224 px sidebar, small controls, inline tags): sidebar (all accounts, derived sites, tags), grouped list, search, inline editor drawer for creating/editing/deleting accounts (masked password toggle, ordered URLs with live derived site/host preview, optional TOTP, tags, notes). For accounts with TOTP the editor shows the current code with countdown/progress and copy action, plus a locally generated QR code dialog (offline encoder, no network) for adding the TOTP to a phone authenticator. In the TOTP Secret field you can paste either a raw Base32 key or an `otpauth://totp/...` setup link copied from a website; a pasted link is parsed locally and fills secret, issuer, account label, algorithm, digits and period automatically (no clipboard-read permission needed; unsupported/malformed links show an inline error). Export actions produce Apple Passwords CSV and lossless Crypt JSON backup. Prototype edits live in that page's `localStorage`, never in the production vault.
+- **Manager panel prototype**: run `npm run manager` and open `http://127.0.0.1:4173/manager.html` (or `chrome-extension://ndfflbnaomjameeonkhljaebcflhpbhg/manager.html` after `npm run build`). A standalone full-page adaptive management UI over schema v3 sized for large vaults (compact ~36 px account rows, 224 px sidebar, small controls, inline tags): sidebar (all accounts, derived sites, tags), grouped list, search, inline editor drawer for creating/editing/deleting accounts (masked password toggle, ordered URLs with live derived site/host preview, optional TOTP, tags, notes). For accounts with TOTP the editor shows the current code with countdown/progress and copy action, plus a locally generated QR code dialog (offline encoder, no network) for adding the TOTP to a phone authenticator. In the TOTP Secret field you can paste either a raw Base32 key or an `otpauth://totp/...` setup link copied from a website; a pasted link is parsed locally and fills secret, issuer, account label, algorithm, digits and period automatically (no clipboard-read permission needed; unsupported/malformed links show an inline error). Because websites normally show the TOTP setup as a QR image, the editor also accepts a copied QR image/screenshot pasted directly (Ctrl+V, normal paste event without clipboard-read permission) or chosen with `从二维码图片导入`; the bundled offline `jsQR` decoder reads the `otpauth://` payload locally and fills the same fields. If an image has no readable QR code, an inline error is shown and the draft is left unchanged. Export actions produce Apple Passwords CSV and lossless Crypt JSON backup. Prototype edits live in that page's `localStorage`, never in the production vault.
 - **Scope**: additive prototype. The 0.2.1 panel, import pipeline and content script below are unchanged.
 
 Core storage idea (industry-aligned): `Vault { schemaVersion: 3, accounts: Account[] }` — accounts are the primary records; `urls[]` (multiple, primary first) is the single source for derived host scopes and derived site grouping (no stored Site, `hosts[]` or `email`). Account fields: `id, title, username, password, totp?, urls[], notes?, tags?`. Import provenance/history, "conflict" flags and FillPolicy are not stored in this schema. A future CXF/CXP adapter handles interchange.
@@ -448,9 +451,11 @@ database is not read or migrated.
 
 ### Network, CSP and permissions
 
-- **Zero runtime dependencies.** `hash-wasm` and the WASM/Argon2id code were
-  removed. The built bundle has no `fetch`, XHR, WebSocket, `sendBeacon` or
-  remote URL code (Vite's module-preload polyfill is disabled).
+- **Zero network runtime dependencies.** `hash-wasm` and the WASM/Argon2id code
+  were removed. The production bundle has no `fetch`, XHR, WebSocket,
+  `sendBeacon` or remote URL code (Vite's module-preload polyfill is disabled).
+  The separate manager prototype bundles the offline `jsQR` decoder locally for
+  QR-image recognition; it performs no network access either.
 - **Default strict CSP.** `manifest.json` declares no custom
   `content_security_policy`, so Chromium applies the default MV3 extension CSP
   (`script-src 'self'; object-src 'self'`). No `unsafe-eval`, no WASM relaxation,
@@ -587,7 +592,7 @@ crypt/
 │   │   └── storage/idb.ts       # plaintext local vault (crypt-local)
 │   ├── panel/                   # main.ts, dom.ts, styles.css (Chinese UI)
 │   ├── prototype/               # schema.ts, export.ts, main.ts, styles.css (storage design prototype)
-│   └── manager/                 # main.ts, qr.ts, icons.ts, styles.css (management panel prototype)
+│   └── manager/                 # main.ts, qr.ts, qr-decode.ts, icons.ts, styles.css (management panel prototype)
 ├── tests/                       # Vitest unit tests
 ├── THIRD_PARTY_NOTICES.md       # PSL MPL-2.0 notice
 ├── package.json, tsconfig.json, vite.config.ts, vitest.config.ts
@@ -598,7 +603,7 @@ crypt/
 
 ```bash
 npm run test
-# 12 test files, 138 tests, all passing (no browser required)
+# 12 test files, 139 tests, all passing (no browser required)
 ```
 
 - `tests/csv.test.ts`: RFC 4180 quotes, commas, escaped quotes, multi-line notes,
@@ -631,7 +636,7 @@ npm run test
   and derived site grouping (first-URL primary grouping, localhost/IP, URL-less
   ungrouped).
 - `tests/prototype-export.test.ts`: Apple Passwords CSV export header/rows, RFC 4180 quoting, CRLF, extra URLs in notes, `otpauth://` round-trip with the Apple provider, empty vault and schema rejection; versioned lossless Crypt JSON backup envelope.
-- `tests/manager-qr.test.ts`: offline QR encoder verified by decoding the rendered matrices with jsQR (`jsqr` is a test-only dev dependency) across short/long/UTF-8 payloads and QR versions up to 40, plus finder/timing/dark-module structure, SVG path generation and an `otpauth://` dialog URI round-trip.
+- `tests/manager-qr.test.ts`: offline QR encoder verified by decoding rendered matrices with the bundled jsQR decoder across short/long/UTF-8 payloads and QR versions up to 40, plus finder/timing/dark-module structure, SVG path generation, an `otpauth://` dialog URI round-trip, and RGBA pixel decoding (normal, inverted, blank/invalid input) via `src/manager/qr-decode.ts`.
 - `tests/vault.test.ts`: payload validation/normalization, import history cap,
   blocked preview rejection.
 - `tests/manifest.test.ts`: MV3 contract, full-page action (no popup), options
@@ -702,7 +707,7 @@ JSON v3 with no sites/hosts/email/FillPolicy, no page errors and no external
 requests.
 
 The management panel prototype (`manager.html`) was loaded from `dist/` in the
-same Helium build and verified with 61 browser checks at 1440/800/480 px widths:
+same Helium build and verified with 69 browser checks at 1440/800/480 px widths:
 10 accounts in 7 derived site sections; compact density (36 px rows, 27 px nav
 items, 224 px sidebar, 368 px inline editor, icon-only edit action); sidebar
 site/tag counts and filters; search within filters (passwords not searchable);
@@ -716,7 +721,14 @@ live 8-digit code matching an independent Node HMAC-SHA256 computation (60 s
 period) with countdown/progress, raw lowercase Base32 input still accepted and
 resetting the hint, copy to clipboard, QR dialog rendering an SVG matrix
 (version 7 for the parsed SHA256 URI) with identity and secret warning,
-Escape/close dismissing only the dialog; reset to example data; export menu
+Escape/close dismissing only the dialog; TOTP setup from QR images in a new
+account: pasting a blank image enables TOTP and reports that no QR was found
+while preserving the draft, picking a generated QR PNG fills secret/issuer/
+account/algorithm/digits/period and shows the inline note + toast with a live
+7-digit code matching an independent Node HMAC-SHA1 computation, pasting a
+second QR image fills different SHA512 settings with a matching 6-digit code,
+and the saved account keeps those TOTP fields with a row badge; reset to
+example data; export menu
 producing a valid Apple Passwords CSV download (edited account, TOTP URI) and a
 versioned 10-account Crypt JSON backup; collapsed sidebar drawer and right-side
 editor overlay at 800 px; stacked rows without horizontal overflow at 480 px; no
@@ -838,6 +850,7 @@ CSV) have IDs/names/descriptions but no parser or panel entry yet.
 
 ## Privacy and licenses
 
-Crypt makes no network requests and collects no data. It has no runtime npm
-dependencies. Offline PSL data in `src/core/psl-data.ts` is subject to MPL 2.0
-(see `THIRD_PARTY_NOTICES.md`).
+Crypt makes no network requests and collects no data. Production 0.2.x code
+has no runtime npm dependencies; the manager prototype bundles jsQR
+(Apache-2.0) locally for offline QR-image recognition. Offline PSL data in
+`src/core/psl-data.ts` is subject to MPL 2.0. See `THIRD_PARTY_NOTICES.md`.

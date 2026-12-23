@@ -1,6 +1,7 @@
 import jsQR from 'jsqr';
 import { describe, expect, it } from 'vitest';
 import { encodeQr, qrDarkPath } from '../src/manager/qr';
+import { decodeQrImageData } from '../src/manager/qr-decode';
 import { toOtpAuthUri } from '../src/prototype/export';
 
 function renderRgba(modules: boolean[][], scale = 4, border = 4): { data: Uint8ClampedArray; width: number } {
@@ -102,6 +103,26 @@ describe('offline QR encoder', () => {
     expect(jsQR(data, width, width)?.data).toBe(uri);
     expect(uri).toContain('issuer=Example+Shop');
     expect(uri).toContain('algorithm=SHA256');
+  });
+
+  it('decodes RGBA pixels (normal and inverted) and returns null when no QR exists', () => {
+    const text = 'otpauth://totp/QR%20Shop:qr-user?secret=GEZDGNBVGY3TQOJQ&issuer=QR%20Shop&period=45';
+    const matrix = encodeQr(text);
+    const normal = renderRgba(matrix.modules, 4);
+    expect(decodeQrImageData(normal.data, normal.width, normal.width)).toBe(text);
+
+    const inverted = renderRgba(matrix.modules, 4);
+    for (let i = 0; i < inverted.data.length; i += 4) {
+      inverted.data[i] = 255 - inverted.data[i]!;
+      inverted.data[i + 1] = 255 - inverted.data[i + 1]!;
+      inverted.data[i + 2] = 255 - inverted.data[i + 2]!;
+    }
+    expect(decodeQrImageData(inverted.data, inverted.width, inverted.width)).toBe(text);
+
+    const blank = new Uint8ClampedArray(64 * 64 * 4).fill(255);
+    expect(decodeQrImageData(blank, 64, 64)).toBeNull();
+    expect(decodeQrImageData(new Uint8ClampedArray(10), 64, 64)).toBeNull();
+    expect(decodeQrImageData(blank, 0, 64)).toBeNull();
   });
 
   it('produces a unit-grid SVG path only for dark modules', () => {

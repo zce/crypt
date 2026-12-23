@@ -11,7 +11,7 @@ Files:
 - `fixtures/vault.example.json` — synthetic vault with 10 accounts covering the user stories.
 - `prototype.html` + `src/prototype/` — storage prototype page (grouped/raw view + JSON).
 - `src/prototype/export.ts` — Apple Passwords CSV export and versioned lossless Crypt JSON backup (`tests/prototype-export.test.ts`).
-- `manager.html` + `src/manager/` — standalone management panel prototype over schema v3 (compact list, search, edit/create/delete, live TOTP/copy/QR, export; offline QR encoder in `qr.ts`).
+- `manager.html` + `src/manager/` — standalone management panel prototype over schema v3 (compact list, search, edit/create/delete, live TOTP/copy/QR, export; offline QR encoder in `qr.ts`, offline QR image decoder in `qr-decode.ts` using bundled jsQR).
 - `tests/storage-schema.test.ts` — JSON Schema/Ajv agreement, validation, derived scope, grouping.
 
 ---
@@ -321,8 +321,16 @@ Layout (adaptive, no fixed max-width, tuned for vaults of 300-500 accounts):
   and fills secret, issuer, account label, algorithm, digits and period, with an
   inline status line (or a safe error message for unsupported/malformed links).
   This relies on the normal browser paste event, so it needs no extra clipboard
-  permission; reading the clipboard directly or decoding a QR image would require
-  additional permissions/decoder work and is intentionally not done. The QR dialog renders `otpauth://totp/...` locally as an inline
+  permission. Because sites usually present TOTP setup as a QR image, the editor
+  also accepts QR images: paste a copied QR image/screenshot (document-level
+  paste event, still no clipboard-read permission) or use `从二维码图片导入` to
+  pick an image file. The image is drawn to a canvas and decoded locally with
+  the bundled jsQR library (`jsqr`, Apache-2.0; manager bundle ~175 KB / ~62 KB
+  gzip) into its `otpauth://` payload (or raw Base32), then fills the same TOTP
+  fields; no QR found or an unsupported image shows an inline error and leaves
+  the draft unchanged. Directly reading clipboard images via
+  `navigator.clipboard.read()` is intentionally not used because it would need an
+  extension permission. The QR dialog renders `otpauth://totp/...` locally as an inline
   SVG via the dependency-free encoder in `src/manager/qr.ts` (byte mode, EC
   level M, versions 1-40, mask selection); it shows the account identity, scan
   hint and a warning that the QR contains the TOTP secret. Escape, backdrop click
@@ -337,20 +345,25 @@ Layout (adaptive, no fixed max-width, tuned for vaults of 300-500 accounts):
   `crypt.manager.prototype.vault.v3`, seeded from `fixtures/vault.example.json`
   and reset on demand. It never reads or writes the production IndexedDB vault.
 
-Verified in Helium 0.23.4.1 at 1440/800/480 px (61 browser checks): compact
+Verified in Helium 0.23.4.1 at 1440/800/480 px (69 browser checks): compact
 density and icon-only edit action, load/filter/search, edit/save/reload/delete/
 create validation, discard confirmation, TOTP invalid state, unsupported
 `otpauth://` link error, pasted `otpauth://totp/...` URI filling all TOTP fields
 and showing inline confirmation, live code matching an independent Node
 HMAC-SHA256 computation (8 digits, 60 s) with countdown/progress, raw lowercase
-Base32 input resetting the hint, copy, QR modal SVG/identity/warning and
-Escape/close behavior, export CSV/JSON contents
-and filename patterns, reset, responsive drawers/overlay, zero page errors and
-zero external requests. Export formats are covered by 8 unit tests in
-`tests/prototype-export.test.ts`; the QR encoder is covered by 10 unit tests in
-`tests/manager-qr.test.ts` decoding rendered matrices (including versions 7+,
-UTF-8, capacity limit and an otpauth URI round-trip) with the test-only `jsqr`
-dev dependency.
+Base32 input resetting the hint, copy, QR display modal SVG/identity/warning and
+Escape/close behavior, and in a new-account flow: pasting a blank image enables
+TOTP with an inline error and keeps the draft, selecting a generated QR PNG
+fills secret/issuer/account/algorithm/digits/period with an inline note, toast
+and live 7-digit HMAC-SHA1 code matching Node, pasting a second QR image fills
+SHA512/6-digit/30 s settings with a matching code, and the saved account keeps
+those TOTP fields with a row badge, export CSV/JSON contents and filename
+patterns, reset, responsive drawers/overlay, zero page errors and zero external
+requests. Export formats are covered by 8 unit tests in
+`tests/prototype-export.test.ts`; the QR encoder and image decoder are covered by
+11 unit tests in `tests/manager-qr.test.ts` (QR versions up to 40, UTF-8,
+capacity limit, otpauth URI round-trip, normal/inverted RGBA pixel decoding,
+blank/invalid input).
 
 Not included yet (next round): real CSV import into v3 accounts, persistence in
 IndexedDB, wiring into `background.ts`/`content.js`, and FillPolicy.

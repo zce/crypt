@@ -14,9 +14,10 @@ import {
   toApplePasswordsCsv,
   toOtpAuthUri,
 } from '../prototype/export';
-import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri } from '../core/totp';
+import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri, parseTotpValue } from '../core/totp';
 import { icon } from './icons';
 import { encodeQr, qrDarkPath } from './qr';
+import { decodeQrImageData } from './qr-decode';
 
 type Child = Node | string | number | null | undefined | false;
 
@@ -902,25 +903,59 @@ function renderEditor(): void {
       h('span', { class: 'section-hint' }, '可选'),
     ),
   );
+  const createImageInput = (): HTMLInputElement => {
+    const input = h('input', {
+      type: 'file',
+      accept: 'image/*',
+      class: 'hidden',
+      id: 'totp-image-input',
+      'aria-hidden': 'true',
+      tabindex: '-1',
+      onchange: () => {
+        const file = input.files?.[0];
+        input.value = '';
+        if (file) void importTotpFromQrFile(file);
+      },
+    }) as HTMLInputElement;
+    return input;
+  };
   if (!draft.totpEnabled) {
+    const imageInput = createImageInput();
     totpSection.appendChild(h('p', { class: 'section-note' }, '该账号当前没有 TOTP 验证码配置。'));
     totpSection.appendChild(
       h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn btn-ghost btn-sm add-totp-btn',
-          onclick: () => {
-            draft.totpEnabled = true;
-            markEditorDirty();
-            renderEditor();
-            window.requestAnimationFrame(() => document.getElementById('field-totp-secret')?.focus());
+        'div',
+        { class: 'totp-add-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-ghost btn-sm add-totp-btn',
+            onclick: () => {
+              draft.totpEnabled = true;
+              markEditorDirty();
+              renderEditor();
+              window.requestAnimationFrame(() => document.getElementById('field-totp-secret')?.focus());
+            },
           },
-        },
-        icon('plus', 14),
-        '添加 TOTP',
+          icon('plus', 14),
+          '添加 TOTP',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-ghost btn-sm totp-image-btn',
+            title: '选择网站二维码截图或图片文件',
+            onclick: () => imageInput.click(),
+          },
+          icon('qr', 14),
+          '从二维码图片导入',
+        ),
       ),
     );
+    totpSection.appendChild(imageInput);
+    totpSection.appendChild(h('p', { class: 'totp-import-hint' }, '也可在编辑面板中直接粘贴二维码截图（Ctrl+V）。'));
   } else {
     const secretInput = h('input', {
       class: 'input mono',
@@ -991,10 +1026,10 @@ function renderEditor(): void {
     const parseNote = h(
       'p',
       { class: 'totp-parse-note', id: 'totp-parse-note', role: 'status' },
-      '可粘贴网站提供的 otpauth:// 链接，自动填充算法、位数、周期和名称',
+      TOTP_PARSE_HINT,
     );
     const resetParseNote = (): void => {
-      parseNote.textContent = '可粘贴网站提供的 otpauth:// 链接，自动填充算法、位数、周期和名称';
+      parseNote.textContent = TOTP_PARSE_HINT;
       parseNote.classList.remove('success', 'error');
     };
     secretInput.addEventListener('input', () => {
@@ -1003,20 +1038,14 @@ function renderEditor(): void {
       if (/^otpauth:/i.test(trimmed)) {
         try {
           const parsed = parseOtpAuthUri(trimmed);
-          draft.totpSecret = parsed.secret;
-          draft.totpAlgorithm = parsed.algorithm;
-          draft.totpDigits = parsed.digits as TotpDigits;
-          draft.totpPeriod = String(parsed.period);
-          draft.totpIssuer = parsed.issuer ?? '';
-          draft.totpAccount = parsed.account ?? '';
+          writeTotpDraft(draft, parsed);
           secretInput.value = parsed.secret;
           algorithmSelect.value = parsed.algorithm;
           digitsSelect.value = String(parsed.digits);
           periodInput.value = String(parsed.period);
           issuerInput.value = draft.totpIssuer;
           totpAccountInput.value = draft.totpAccount;
-          const parts = [parsed.issuer, parsed.algorithm, parsed.digits + ' 位', parsed.period + ' 秒'].filter(Boolean);
-          parseNote.textContent = '已从 otpauth 链接解析：' + parts.join(' · ');
+          parseNote.textContent = '已从 otpauth 链接解析：' + totpSummary(parsed);
           parseNote.classList.remove('error');
           parseNote.classList.add('success');
         } catch (error) {
@@ -1094,6 +1123,26 @@ function renderEditor(): void {
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Secret 或链接'), secretInput),
     );
     totpSection.appendChild(parseNote);
+    const imageInput = createImageInput();
+    totpSection.appendChild(imageInput);
+    totpSection.appendChild(
+      h(
+        'div',
+        { class: 'totp-image-row' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-ghost btn-sm totp-image-btn',
+            title: '选择网站二维码截图或图片文件',
+            onclick: () => imageInput.click(),
+          },
+          icon('qr', 12),
+          '从二维码图片导入',
+        ),
+        h('span', { class: 'totp-image-hint' }, '或直接粘贴截图'),
+      ),
+    );
     totpSection.appendChild(
       h(
         'div',
@@ -1195,6 +1244,105 @@ function renderEditor(): void {
   editorRegionEl.appendChild(form);
   updateDerivedPreview();
   if (draft.totpEnabled) startTotpTicker();
+}
+
+type TotpConfigLike = {
+  secret: string;
+  algorithm: TotpAlgorithm;
+  digits: number;
+  period: number;
+  issuer?: string;
+  account?: string;
+};
+
+const TOTP_PARSE_HINT = '可粘贴 otpauth:// 链接或二维码截图，自动填充 TOTP 设置';
+
+function totpSummary(config: TotpConfigLike): string {
+  return [config.issuer, config.algorithm, config.digits + ' 位', config.period + ' 秒'].filter(Boolean).join(' · ');
+}
+
+function writeTotpDraft(draft: AccountDraft, config: TotpConfigLike): void {
+  draft.totpSecret = config.secret;
+  draft.totpAlgorithm = config.algorithm;
+  draft.totpDigits = config.digits as TotpDigits;
+  draft.totpPeriod = String(config.period);
+  draft.totpIssuer = config.issuer ?? '';
+  draft.totpAccount = config.account ?? '';
+}
+
+function setTotpNote(text: string, kind: 'hint' | 'success' | 'error' = 'hint'): void {
+  const note = document.getElementById('totp-parse-note');
+  if (!note) return;
+  note.textContent = text;
+  note.classList.toggle('success', kind === 'success');
+  note.classList.toggle('error', kind === 'error');
+}
+
+async function decodeQrImageBlob(blob: Blob): Promise<string> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(blob);
+  } catch {
+    throw new Error('图片格式不受支持');
+  }
+  try {
+    const maxSide = 1600;
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const attempts: Array<{ width: number; height: number }> = [];
+    if (longest > maxSide) {
+      const scale = maxSide / longest;
+      attempts.push({
+        width: Math.max(1, Math.round(bitmap.width * scale)),
+        height: Math.max(1, Math.round(bitmap.height * scale)),
+      });
+    }
+    if (bitmap.width * bitmap.height <= 16_000_000) {
+      const last = attempts[attempts.length - 1];
+      if (!last || last.width !== bitmap.width || last.height !== bitmap.height) {
+        attempts.push({ width: bitmap.width, height: bitmap.height });
+      }
+    }
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('画布不可用');
+    for (const size of attempts) {
+      canvas.width = size.width;
+      canvas.height = size.height;
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, size.width, size.height);
+      context.drawImage(bitmap, 0, 0, size.width, size.height);
+      const image = context.getImageData(0, 0, size.width, size.height);
+      const text = decodeQrImageData(image.data, image.width, image.height);
+      if (text) return text;
+    }
+    throw new Error('图片中没有识别到二维码');
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function importTotpFromQrFile(file: File): Promise<void> {
+  const editor = state.editor;
+  if (!editor) return;
+  if (!editor.draft.totpEnabled) {
+    editor.draft.totpEnabled = true;
+    markEditorDirty();
+    renderEditor();
+  }
+  setTotpNote('正在识别二维码图片…');
+  try {
+    const text = await decodeQrImageBlob(file);
+    if (state.editor !== editor) return;
+    const config = parseTotpValue(text);
+    writeTotpDraft(editor.draft, config);
+    markEditorDirty();
+    renderEditor();
+    setTotpNote('已从二维码解析：' + totpSummary(config), 'success');
+    showToast('已从二维码识别 TOTP 设置', 'success');
+  } catch (error) {
+    if (state.editor !== editor) return;
+    setTotpNote('无法识别二维码：' + (error instanceof Error ? error.message : '图片无效'), 'error');
+  }
 }
 
 function draftTotpConfig(draft: AccountDraft): TotpSecret {
@@ -1708,6 +1856,22 @@ function buildShell(): void {
   modalRootEl = h('div', { id: 'modal-root' });
   toastRootEl = h('div', { class: 'toast-root', id: 'toast-root' });
   append(root, [appShell, modalRootEl, toastRootEl]);
+
+  document.addEventListener('paste', (event) => {
+    if (!state.editor || modalRootEl.childElementCount > 0) return;
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    let imageFile: File | null = null;
+    for (const item of Array.from(items)) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        imageFile = item.getAsFile();
+        if (imageFile) break;
+      }
+    }
+    if (!imageFile) return;
+    event.preventDefault();
+    void importTotpFromQrFile(imageFile);
+  });
 
   document.addEventListener('click', (event) => {
     if (!state.exportMenuOpen) return;
