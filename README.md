@@ -379,8 +379,9 @@ Fixtures are synthetic with no real credentials; never commit real exports.
 Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
 45**:
 
-- **Production panel flow — 44 browser checks passed:** empty production state
-  (no prototype reset), Apple Passwords import preview → 5 accounts persisted as
+- **Production panel flow — 45 browser checks passed:** empty production state
+  with 导入 + 新增账号 quick actions (empty-state 导入 opens the import dialog;
+  no prototype reset), Apple Passwords import preview → 5 accounts persisted as
   v3 in IndexedDB and grouped by derived site (imported URLs canonicalized to
   origins), reload persistence, edit (multi-line URL toggle with existing URL
   loaded, live derived host preview for multi-line edits, switching back to

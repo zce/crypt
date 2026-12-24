@@ -538,6 +538,7 @@ button:disabled { cursor: not-allowed; }
 .empty-icon .icon { width: 20px; height: 20px; }
 .empty-state h2 { margin: 0 0 3px; font-size: 14px; font-weight: 700; }
 .empty-state p { margin: 0 0 11px; max-width: 360px; color: var(--text-3); font-size: 12px; line-height: 1.55; }
+.empty-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
 
 /* Editor */
 

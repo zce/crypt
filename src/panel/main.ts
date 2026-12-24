@@ -745,7 +745,7 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
     let action: () => void = () => void openNewEditor();
     if (accounts.length === 0) {
       title = '保险库为空';
-      text = '点击“导入”从 Crypt 备份、Apple Passwords 或 Chrome CSV 导入，或点击“新增账号”手动添加。';
+      text = '从 Crypt 备份、Apple Passwords 或 Chrome / Edge 导入，或手动新增账号。';
     } else if (state.query.trim() !== '') {
       title = '没有匹配的账号';
       text = '没有找到与“' + state.query.trim() + '”匹配的账号，可尝试更换关键词或清除搜索。';
@@ -762,6 +762,33 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
       actionLabel = '查看所有账号';
       action = () => setFilter({ type: 'all' });
     }
+    const actions = h('div', { class: 'empty-actions' });
+    if (accounts.length === 0) {
+      actions.appendChild(
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-primary empty-import', onclick: openImportModal },
+          icon('upload', 14),
+          '导入',
+        ),
+      );
+      actions.appendChild(
+        h(
+          'button',
+          { type: 'button', class: 'btn btn-secondary empty-add', onclick: () => void openNewEditor() },
+          icon('plus', 14),
+          '新增账号',
+        ),
+      );
+    } else {
+      actions.appendChild(
+        h(
+          'button',
+          { type: 'button', class: 'btn ' + (state.query.trim() !== '' ? 'btn-secondary' : 'btn-primary'), onclick: action },
+          actionLabel,
+        ),
+      );
+    }
     accountListEl.appendChild(
       h(
         'div',
@@ -769,7 +796,7 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
         h('div', { class: 'empty-icon' }, icon(accounts.length === 0 ? 'shield' : 'search', 24)),
         h('h2', {}, title),
         h('p', {}, text),
-        h('button', { type: 'button', class: 'btn ' + (state.query.trim() !== '' && accounts.length > 0 ? 'btn-secondary' : 'btn-primary'), onclick: action }, actionLabel),
+        actions,
       ),
     );
     listScrollEl.scrollTop = 0;
