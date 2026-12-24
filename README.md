@@ -60,7 +60,9 @@ commit messages are in English.
     There is no custom chooser panel, Shadow DOM or floating button. Selecting a
     suggestion fills that account's username, password and fresh TOTP; choosing
     another switches them. The choice is remembered for the frame's later
-    multi-step inputs.
+    multi-step inputs. Password-only steps without a username input attach the
+    datalist directly to a text password field (and use a hidden/off-screen
+    prefilled identifier, if present, to auto-select the matching account).
 - **Only one API permission: `clipboardRead`.** Used exclusively by the panel's
   explicit `读取剪贴板` action in the TOTP editor to read a copied QR image or
   `otpauth://` link. Nothing reads the clipboard automatically. Manifest V3's
@@ -192,11 +194,14 @@ an account participates; grouping in the panel uses only the first URL's
 registrable domain.
 
 **Single matching account → silent fill:** zero injected elements. Fills the
-username/password fields on login forms, username-only first steps, and fresh
-TOTP codes in single or 4–10 segmented OTP inputs (single or multi-step, late
-SPA forms, cross-origin iframes). **Field detection rules:** candidate username
-inputs are visible, editable `input` elements of type `text`, `email`, `tel` or
-`search` (excluding `maxlength=1` OTP boxes); hints are read from
+username/password fields on login forms, username-only first steps, password-only
+steps, and fresh TOTP codes in single or 4–10 segmented OTP inputs (single or
+multi-step, late SPA forms, cross-origin iframes). **Field detection rules:**
+candidate username inputs are visible, editable `input` elements of type
+`text`, `email`, `tel` or `search` (excluding `maxlength=1` OTP boxes);
+`type=text` inputs explicitly labelled as passwords (for example Google's
+`name=Passwd` with an `输入您的密码` / password aria-label) are treated as
+password fields; hints are read from
 `autocomplete`, `inputmode`, `name`, `id`, `placeholder`, `aria-label`,
 `aria-labelledby` referenced text, associated `<label>` text, `title`, `data-*`
 and class names. Inputs are scored (email type, username/email autocomplete,
@@ -445,10 +450,15 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   selected accounts, clears selection and hides the bar (keeping scroll at 400);
   select-all selects all visible rows; `取消选择` clears; changing search clears
   selection and resets scroll to top; zero page exceptions.
-- **Autofill heuristic flow — 4 browser checks passed:** username inputs found via
+- **Autofill heuristic flow — 9 browser checks passed:** username inputs found via
   `<label for>` text with random ids/no name/placeholder, username placed after the
-  password input in DOM order, phone-number username (`type=tel` + 手机号), and
-  `aria-labelledby` + `inputmode=email`.
+  password input in DOM order, phone-number username (`type=tel` + 手机号),
+  `aria-labelledby` + `inputmode=email`, plus Google-style password-only steps:
+  an exact `type=text name=Passwd aria-label=输入您的密码` input with multiple
+  matches gets one native datalist attached and fills the chosen account's
+  password; a hidden prefilled `identifier` auto-selects the matching password;
+  single-match text and real `type=password` variants fill silently with zero
+  injected elements.
 - **Autofill flow — 13 browser checks passed** with local test hosts mapped to
   127.0.0.1: single match fills username/password/TOTP with zero injected
   elements and no submit; multi-match page leaves fields empty with one hidden

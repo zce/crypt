@@ -49,6 +49,7 @@
   const OTP_HINT = /one-time-code|otp|totp|2fa|mfa|two.?factor|verif|passcode|security.?code|auth.?code|code|验证码|校验码|动态码|安全码|两步验证|双重验证/;
   const NOISY_HINT = /search|query|coupon|promo|newsletter|subscribe|captcha|country|postal|zip|cvv|cvc|invite|搜索|优惠|订阅|国家|邮编|邀请/;
   const NOISY_FORM = /newsletter|subscribe|search|promo|coupon|sign.?up|register|create.?account|forgot|reset|搜索|订阅|优惠|活动|注册|找回/;
+  const PASSWORD_HINT = /passw|passwd|pwd|密码|密碼|パスワード|비밀번호/;
 
   // Zero-width prefix distinguishes a native datalist selection from manual typing.
   const DATALIST_MARKER = '\u200B';
@@ -135,6 +136,31 @@
     ]
       .join(' ')
       .toLowerCase();
+  }
+
+  function passwordHintOf(input: HTMLInputElement): string {
+    return [
+      input.getAttribute('autocomplete') || '',
+      input.name || '',
+      input.id || '',
+      input.placeholder || '',
+      input.getAttribute('aria-label') || '',
+      input.getAttribute('title') || '',
+      labelHint(input),
+    ]
+      .join(' ')
+      .toLowerCase();
+  }
+
+  /** Treats real password inputs and text inputs explicitly labelled as passwords (e.g. Google's Passwd field) alike. */
+  function isPasswordLike(input: HTMLInputElement): boolean {
+    const type = typeOf(input);
+    if (type === 'password') return true;
+    if (type !== 'text') return false;
+    const hint = passwordHintOf(input);
+    if (!PASSWORD_HINT.test(hint)) return false;
+    if (USERNAME_HINT.test(hint) || OTP_HINT.test(hint)) return false;
+    return true;
   }
 
   function formLooksNoisy(form: HTMLFormElement): boolean {
@@ -237,7 +263,7 @@
     for (const input of inputs) {
       const type = typeOf(input);
       if (!(type === 'text' || type === 'email' || type === 'tel' || type === 'search')) continue;
-      if (input.maxLength === 1) continue;
+      if (input.maxLength === 1 || isPasswordLike(input)) continue;
       const hint = hintOf(input);
       if (NOISY_HINT.test(hint)) continue;
       if (OTP_HINT.test(hint) && !USERNAME_HINT.test(hint)) continue;
@@ -272,18 +298,37 @@
     return candidates;
   }
 
+  function loginLikeValue(input: HTMLInputElement): string {
+    if (isPasswordLike(input) || input.maxLength === 1) return '';
+    const value = normalizeUsername(input.value);
+    if (!value) return '';
+    const type = typeOf(input);
+    const hint = hintOf(input);
+    if (NOISY_HINT.test(hint)) return '';
+    const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
+    const loginLike =
+      type === 'email' ||
+      /username|email|e-mail/.test(autocomplete) ||
+      (USERNAME_HINT.test(hint) && !OTP_HINT.test(hint) && !PASSWORD_HINT.test(hint));
+    return loginLike ? value : '';
+  }
+
   function currentUsernameValue(inputs: HTMLInputElement[], preferred?: HTMLInputElement): string {
     if (preferred && preferred.value.trim()) return normalizeUsername(preferred.value);
     for (const input of inputs) {
-      const type = typeOf(input);
-      if (type === 'password' || input.maxLength === 1) continue;
-      const hint = hintOf(input);
-      const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
-      const loginLike =
-        type === 'email' ||
-        /username|email|e-mail/.test(autocomplete) ||
-        (USERNAME_HINT.test(hint) && !NOISY_HINT.test(hint) && !OTP_HINT.test(hint));
-      if (loginLike && input.value.trim()) return normalizeUsername(input.value);
+      const value = loginLikeValue(input);
+      if (value) return value;
+    }
+    return '';
+  }
+
+  /** Reads a prefilled identifier from hidden/off-screen step inputs (e.g. Google keeps the previous email around). */
+  function hiddenUsernameValue(visible: HTMLInputElement[]): string {
+    const visibleSet = new Set(visible);
+    for (const input of Array.from(document.querySelectorAll('input'))) {
+      if (visibleSet.has(input)) continue;
+      const value = loginLikeValue(input);
+      if (value) return value;
     }
     return '';
   }
@@ -294,7 +339,7 @@
     for (const input of inputs) {
       const type = typeOf(input);
       if (!(type === 'text' || type === 'tel' || type === 'number')) continue;
-      if (input.maxLength === 1) continue;
+      if (input.maxLength === 1 || isPasswordLike(input)) continue;
       const hint = hintOf(input);
       if (NOISY_HINT.test(hint)) continue;
       if (USERNAME_HINT.test(hint) && !OTP_HINT.test(hint)) continue;
@@ -342,6 +387,7 @@
     const smallInputs = inputs.filter((input) => {
       const type = typeOf(input);
       if (!(type === 'text' || type === 'tel' || type === 'number' || type === 'password')) return false;
+      if (isPasswordLike(input)) return false;
       return input.getAttribute('maxlength') === '1' || input.maxLength === 1;
     });
     const clusters: HTMLInputElement[][] = [];
@@ -373,7 +419,7 @@
   }
 
   function fillCredentials(credential: Credential, inputs: HTMLInputElement[], force: boolean): void {
-    const passwords = inputs.filter((input) => typeOf(input) === 'password');
+    const passwords = inputs.filter(isPasswordLike);
     if (passwords.length > 1) return;
     if (passwords.length === 1) {
       const passwordInput = passwords[0]!;
@@ -401,7 +447,7 @@
   }
 
   async function fillOtpForCredential(credential: Credential, inputs: HTMLInputElement[], force: boolean): Promise<void> {
-    const passwords = inputs.filter((input) => typeOf(input) === 'password');
+    const passwords = inputs.filter(isPasswordLike);
     if (passwords.length > 1) return;
     const target = findOtpTarget(inputs, passwords);
     if (!target) return;
@@ -516,7 +562,7 @@
     try {
       selectedCredentialId = credential.id;
       const inputs = visibleInputs();
-      const passwords = inputs.filter((entry) => typeOf(entry) === 'password');
+      const passwords = inputs.filter(isPasswordLike);
       const usernameCandidates = passwords.length === 1 ? collectUsernameCandidates(inputs, passwords[0]) : collectUsernameCandidates(inputs);
       const isUsernameField = usernameCandidates.some((entry) => entry.input === input);
       if (isUsernameField) {
@@ -542,7 +588,7 @@
       removeDatalist();
       return;
     }
-    const passwords = inputs.filter((input) => typeOf(input) === 'password');
+    const passwords = inputs.filter(isPasswordLike);
     const passwordMode = passwords.length === 1;
     const usersForPassword = passwordMode ? collectUsernameCandidates(inputs, passwords[0]) : [];
     const usersOnly = passwords.length === 0 ? collectUsernameCandidates(inputs) : [];
@@ -566,14 +612,21 @@
     currentMatches = matches;
     if (selectedCredentialId && !matches.some((entry) => entry.id === selectedCredentialId)) selectedCredentialId = null;
 
+    // Password-only steps have no username input; attach the native datalist
+    // directly to a text password field so native suggestions still work.
+    const passwordListTarget =
+      passwords.length === 1 && typeOf(passwords[0]!) !== 'password' ? passwords[0] : undefined;
     const datalistTarget =
       matches.length > 1
-        ? userInput ?? (otpTarget && otpTarget.kind === 'single' ? otpTarget.input : undefined)
+        ? userInput ??
+          (otpTarget && otpTarget.kind === 'single' ? otpTarget.input : undefined) ??
+          passwordListTarget
         : undefined;
     if (datalistTarget) ensureDatalist(matches, datalistTarget);
     else removeDatalist();
 
     const usernameValue = currentUsernameValue(inputs, userInput);
+    const hiddenUsername = usernameValue ? '' : hiddenUsernameValue(inputs);
     if (matches.length === 1) {
       const only = matches[0]!;
       // A prefilled username that belongs to a different account: do not guess a password.
@@ -594,6 +647,8 @@
       } else {
         effective = usernameMatches[0] ?? null;
       }
+    } else if (!effective && hiddenUsername) {
+      effective = matches.find((entry) => normalizeUsername(entry.username) === hiddenUsername) ?? null;
     }
     if (effective) await fillWithCredential(effective, false, inputs);
   }

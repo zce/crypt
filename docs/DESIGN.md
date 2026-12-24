@@ -112,12 +112,20 @@ resulting Vault v3 happens before any commit.
   heuristics (visibility, input types/autocomplete/inputmode/name/id/placeholder/
   aria-label/aria-labelledby/labels/title/data-*, after-password fallback,
   phone-number usernames, multi-step SPA, frames, single/segmented OTP inputs).
-  Noisy signup/search/newsletter contexts and pages with 2+ visible password
-  fields are skipped; Shadow DOM and contenteditable are not traversed. Zero
-  injected elements.
+  `type=text` inputs with explicit password hints (name/id/aria-label/label/
+  placeholder/autocomplete such as Google's `name=Passwd` + password aria-label)
+  are treated as password fields, so password-only steps fill even without a
+  username input. Noisy signup/search/newsletter contexts and pages with 2+
+  visible password fields are skipped; Shadow DOM and contenteditable are not
+  traversed. Zero injected elements.
 - Multiple matches: no custom UI. One hidden datalist element with options for
-  the matching accounts is bound to the username input (or single OTP input) via
-  the `list` attribute; Chrome's native suggestion dropdown is the picker.
+  the matching accounts is bound to the username input (or single OTP input, or
+  a text password-like field on password-only steps) via the `list` attribute;
+  Chrome's native suggestion dropdown is the picker. A prefilled hidden/off-screen
+  identifier (for example the previous step's email) auto-selects the matching
+  account when possible. Real `type=password` inputs do not support the HTML
+  `list` attribute, so multiple matches on a true password-only field without a
+  prefilled identifier have no native picker.
   Option values carry an internal zero-width marker so selection is
   distinguishable from typing; page listeners only receive clean events after
   the script replaces the suggestion with the real username/code. Explicit
