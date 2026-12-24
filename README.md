@@ -36,12 +36,16 @@ commit messages are in English.
   a freshly generated code and shows copied feedback; the edit icon opens the
   account editor while keeping the Codes panel underneath. The existing search
   filters codes by title, username, issuer, site, notes or tags. Successful
-  copies increment a local per-account usage counter: Codes are ordered by copy
-  count (highest first), then most recent copy, then title/issuer/username, so
-  frequently used codes rise to the top without any visible badges or extra
-  controls. Usage lives only in local IndexedDB (`codeUsage`), is never exported
-  or sent anywhere, and is cleared with the vault. There are no preset groups,
-  filter bars, schema changes or extra permissions.
+  copies increment a local per-account usage counter but do not jump cards
+  around while the panel is open; the order is snapshotted when Codes opens and
+  the latest usage ordering is applied the next time Codes is opened or the
+  panel is reloaded. Default `常用 / Frequent` ordering is copy count (highest
+  first), then most recent copy, then title/issuer/username; the compact toolbar
+  sort selector also offers `名称 / Name` (alphabetical) and remembers that
+  choice locally. Usage lives only in local IndexedDB (`codeUsage`) and the sort
+  preference in `codeSort`; neither is exported or sent anywhere, and usage is
+  cleared with the vault. There are no preset groups, filter bars, schema
+  changes or extra permissions.
 - **Three providers:**
   - **Crypt 备份** — lossless `crypt-backup` v1 JSON envelope (export and import;
     also accepts raw Vault v3 JSON).
@@ -163,7 +167,9 @@ is committed.
   current vault are 30 seconds), a single shared countdown ring/seconds appears
   in the toolbar and cards stay clean; if periods are mixed, each card shows its
   own progress bar and seconds instead. Click the card to copy a fresh code (this
-  increments its local usage count and moves frequently copied codes upward);
+  increments its local usage count without reordering the current session; the
+  new order applies next time Codes is opened or the panel reloads). The
+  `排序 / Sort` segmented control chooses `常用 / Frequent` or `名称 / Name`;
   click the edit icon to open the account editor without leaving the Codes panel. The normal search box filters codes by title, username, issuer, site,
   notes or tags. Empty states cover no TOTP accounts in the vault and no search
   matches. Codes view hides row checkboxes, select-all and bulk delete.
@@ -286,10 +292,10 @@ interface Account {
 ```
 
 Stored plainly in IndexedDB `crypt-local` → store `vault` → key `data`.
-The same store keeps UI preferences under key `preferences` (`{ locale }`) and
-local Codes copy statistics under key `codeUsage` (never exported);
-clear-vault deletes the vault `data` and `codeUsage` records while preserving
-language choice.
+The same store keeps UI preferences under key `preferences` (`{ locale }`),
+Codes sort preference under key `codeSort`, and local Codes copy statistics
+under key `codeUsage` (never exported); clear-vault deletes the vault `data`
+and `codeUsage` records while preserving language and sort preferences.
 Validation rejects unknown fields, duplicate ids/tags, normalizes TOTP and
 canonicalizes URLs to origins (`https://example.com/login` → `https://example.com`,
 userinfo/path/query/fragment dropped, non-default ports kept); path-only URL
@@ -429,8 +435,8 @@ npm test
   pixels).
 - `tests/codes.test.ts`: live-code counting, TOTP-only selection, search
   matching, usage-based ordering (copy count → recency → title/issuer/username),
-  immutable usage increments, issuer-badge redundancy checks (title conveys
-  service).
+  explicit `name` sort, immutable usage increments, issuer-badge redundancy
+  checks (title conveys service).
 - `tests/i18n.test.ts`: browser-language resolution (zh-*/en), runtime
   dictionary switching, interpolation/plurals, localized provider/export names,
   parser/planner diagnostics and dynamic TOTP error messages.
@@ -473,21 +479,24 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   first/second dialog keeps data; confirming both clears the vault record,
   resets UI to empty state, preserves language preference and disables the clear
   button), zero page errors and zero external requests.
-- **Codes view — 21 browser checks passed:** seeded synthetic vault (5 TOTP
+- **Codes view — 26 browser checks passed:** seeded synthetic vault (5 TOTP
   accounts across SHA1/6/30, SHA256/8/60 and SHA512/7/45 plus one no-code
   account): sidebar shows exactly two flat top-level items (`All accounts 6`,
   `Codes 5`) with no Codes heading, preset buttons or filter bar; mixed periods
   open one simple card grid with per-card countdown bars/seconds and no bulk
   controls; displayed codes match independent TOTP calculations; card click
-  copies a fresh code with copied state/toast, increments local `codeUsage`,
-  moves that card to the top and persists the ordering across reload; edit icon
+  copies a fresh code with copied state/toast, increments local `codeUsage` but
+  keeps the current order stable (no jump); leaving and reopening Codes applies
+  the latest frequency ordering, which also survives reload; compact Sort
+  selector switches between Frequent and Name immediately, remembers Name across
+  reload, and switching back to Frequent restores usage ordering; edit icon
   opens the editor while preserving Codes underneath; search filters by
   title/tag, shows `Showing 1 / 5 codes`, and no-match state offers Clear search;
-  Chinese switch localizes the flat Codes nav item and panel; All accounts
-  restores list and selection controls; a uniform 30-second vault shows one
-  shared toolbar countdown ring/timer and omits all per-card bars, with the
-  shared timer ticking live; zero-code vault shows Codes 0 and a No codes yet
-  empty state; zero page errors and zero external requests.
+  Chinese switch localizes flat Codes nav, panel and sort control; All accounts
+  restores list/selection controls and hides the sort control; a uniform
+  30-second vault shows one shared toolbar countdown ring/timer and omits all
+  per-card bars, with the shared timer ticking live; zero-code vault shows Codes
+  0 and a No codes yet empty state; zero page errors and zero external requests.
 - **Scroll and batch flow — 16 browser checks passed:** with 40 seeded accounts in a
   short viewport, row columns align with the new checkbox column; deleting a row
   keeps `scrollTop` (620 → 620); a full page reload restores the saved scroll

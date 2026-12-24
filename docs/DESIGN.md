@@ -47,8 +47,9 @@ conflict fields. Storage is plaintext in IndexedDB `crypt-local`; a legacy
 0.2.x payload (`schemaVersion: 1, items`) is migrated once on read. The same
 `vault` object store holds a small `preferences` record (`{ locale }` for the
 UI language) so the background worker can read it without adding the `storage`
-permission, plus a local `codeUsage` record for Codes copy statistics;
-clear-vault deletes `data` and `codeUsage` while preserving language.
+permission, a local `codeUsage` record for Codes copy statistics, and a
+`codeSort` (`frequent` | `name`) preference; clear-vault deletes `data` and
+`codeUsage` while preserving language and sort preferences.
 
 ## 3. Derived host scope and grouping
 
@@ -162,14 +163,18 @@ heading, preset groups or filter bar), showing the count of accounts with
 view: `countCodeAccounts`, `matchesCodeQuery`, `incrementCodeUsage` and
 `selectCodeAccounts` (TOTP-only filter, search across title/username/issuer/
 account label/site/hosts/notes/tags, and ordering by local copy count desc →
-lastCopiedAt desc → title/issuer/username). No schema change is required.
-Successful TOTP copies (from a Codes card or the editor copy button) increment
-`codeUsage[accountId]` and are queued to IndexedDB key `codeUsage`; the map
-is local-only, absent from vault backups/exports and never sent anywhere. In the
-Codes view a copy reorders existing card DOM nodes in place so the copied card
-moves up without losing its code, timer or copied feedback. Clear vault resets
-copy history. There is no decay/windowing or pinning; copy count + recency is
-the whole heuristic.
+lastCopiedAt desc → title/issuer/username, or explicit `name` sort ignoring
+usage). No schema change is required. Successful TOTP copies (from a Codes card
+or the editor copy button) increment `codeUsage[accountId]` and are queued to
+IndexedDB key `codeUsage`; the map is local-only, absent from vault backups/
+exports and never sent anywhere. To keep the panel from jumping under the
+pointer, entering Codes snapshots the usage map (`codeSortSnapshot`) and copies
+update only live usage/storage; the snapshot is refreshed on the next Codes
+entry or panel reload. A compact `Sort` segmented control switches between
+`Frequent` and `Name`, re-renders immediately with the current snapshot, and
+persists the choice to IndexedDB key `codeSort`. Clear vault resets copy
+history but preserves sort/language preferences. There is no decay/windowing or
+pinning; copy count + recency is the whole heuristic.
 
 The Codes panel reuses the list scroll container with a responsive card grid:
 each card shows title, username, large split code and copy/edit actions. Issuer

@@ -12,15 +12,17 @@ import type { Account, TotpSecret, Vault } from '../core/schema';
 import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri, parseTotpValue, toOtpAuthUri } from '../core/totp';
 import { buildImportPreview } from '../core/import/planner';
 import { countCodeAccounts, incrementCodeUsage, selectCodeAccounts, titleConveysService } from '../core/codes';
-import type { CodeUsageMap } from '../core/codes';
+import type { CodeSortMode, CodeUsageMap } from '../core/codes';
 import type { ImportPreview } from '../core/import/planner';
 import { EXPORT_FORMATS, PROVIDERS, autoDetectProvider, getExportFormat } from '../core/providers';
 import type { ProviderId, VaultProvider } from '../core/providers';
 import {
   clearStoredVault,
+  readStoredCodeSort,
   readStoredCodeUsage,
   readStoredLocalePreference,
   readStoredVault,
+  writeStoredCodeSort,
   writeStoredCodeUsage,
   writeStoredLocalePreference,
   writeStoredVault,
@@ -104,6 +106,7 @@ interface AppState {
   vault: Vault;
   view: 'accounts' | 'codes';
   filter: Filter;
+  codeSort: CodeSortMode;
   query: string;
   editor: EditorState | null;
   sidebarOpen: boolean;
@@ -127,6 +130,7 @@ let subtitleEl: HTMLElement;
 let searchInputEl: HTMLInputElement;
 let searchClearEl: HTMLButtonElement;
 let resultCountEl: HTMLElement;
+let codeSortEl: HTMLElement;
 let codeCountdownEl: HTMLElement;
 let accountListEl: HTMLElement;
 let listScrollEl: HTMLElement;
@@ -149,6 +153,8 @@ let codesTickInFlight = false;
 let codeUnifiedPeriod: number | null = null;
 let codeUsage: CodeUsageMap = {};
 let codeUsageWrite: Promise<void> = Promise.resolve();
+let codeSortSnapshot: CodeUsageMap = {};
+let codeSortWrite: Promise<void> = Promise.resolve();
 let localePreference: LocalePreference = 'auto';
 
 const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
@@ -165,6 +171,7 @@ const state: AppState = {
   vault: createEmptyVault(),
   view: 'accounts',
   filter: { type: 'all' },
+  codeSort: 'frequent',
   query: '',
   editor: null,
   sidebarOpen: false,
@@ -372,6 +379,7 @@ function setFilter(filter: Filter): void {
 function showCodesView(): void {
   state.view = 'codes';
   state.filter = { type: 'all' };
+  codeSortSnapshot = { ...codeUsage };
   selectedAccountIds.clear();
   setSidebarOpen(false);
   closeExportMenu();
@@ -427,13 +435,37 @@ function getScopedAccounts(): Account[] {
   return state.vault.accounts;
 }
 
+function updateCodeSortUi(): void {
+  if (!codeSortEl) return;
+  const codesVisible = state.view === 'codes';
+  codeSortEl.classList.toggle('hidden', !codesVisible);
+  if (!codesVisible) return;
+  for (const button of codeSortEl.querySelectorAll<HTMLButtonElement>('.code-sort-segment')) {
+    const active = button.dataset.codeSort === state.codeSort;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+}
+
+function setCodeSort(mode: CodeSortMode): void {
+  if (mode === state.codeSort) return;
+  state.codeSort = mode;
+  codeSortWrite = codeSortWrite
+    .catch(() => undefined)
+    .then(() => writeStoredCodeSort(mode))
+    .catch(() => undefined);
+  updateHeader();
+  renderList('top');
+}
+
 function updateHeader(): void {
   const accounts = state.vault.accounts;
   searchInputEl.placeholder = t(state.view === 'codes' ? 'search.placeholderCodes' : 'search.placeholder');
   searchInputEl.setAttribute('aria-label', t(state.view === 'codes' ? 'search.ariaCodes' : 'search.aria'));
+  updateCodeSortUi();
   if (state.view === 'codes') {
     const total = countCodeAccounts(accounts);
-    const visible = selectCodeAccounts(accounts, state.query, codeUsage);
+    const visible = selectCodeAccounts(accounts, state.query, codeSortSnapshot, state.codeSort);
     titleEl.textContent = t('codes.heading');
     subtitleEl.textContent = plural('count.code.one', 'count.code.many', total);
     resultCountEl.textContent = state.query.trim() !== ''
@@ -1000,7 +1032,7 @@ function startCodesTicker(): void {
 function renderCodeList(previousScroll: number): void {
   const accounts = state.vault.accounts;
   const total = countCodeAccounts(accounts);
-  const visible = selectCodeAccounts(accounts, state.query, codeUsage);
+  const visible = selectCodeAccounts(accounts, state.query, codeSortSnapshot, state.codeSort);
   visibleAccountIds = [];
   codeUnifiedPeriod = null;
   codeCountdownEl?.classList.add('hidden');
@@ -2113,19 +2145,6 @@ function stopTotpTicker(): void {
   }
 }
 
-function reorderCodeCards(): void {
-  if (state.view !== 'codes') return;
-  const visible = selectCodeAccounts(state.vault.accounts, state.query, codeUsage);
-  const cards = new Map(
-    Array.from(accountListEl.querySelectorAll<HTMLElement>('.code-card')).map((card) => [card.dataset.accountId, card]),
-  );
-  if (visible.length !== cards.size || visible.some((account) => !cards.has(account.id))) return;
-  for (const account of visible) {
-    const card = cards.get(account.id);
-    if (card) accountListEl.appendChild(card);
-  }
-}
-
 function recordCodeCopy(accountId: string): void {
   codeUsage = incrementCodeUsage(codeUsage, accountId);
   const snapshot = codeUsage;
@@ -2133,7 +2152,6 @@ function recordCodeCopy(accountId: string): void {
     .catch(() => undefined)
     .then(() => writeStoredCodeUsage(snapshot))
     .catch(() => undefined);
-  reorderCodeCards();
 }
 
 async function copyTotpCode(totp: TotpSecret, accountId?: string): Promise<boolean> {
@@ -2443,6 +2461,7 @@ async function clearVault(): Promise<void> {
   if (!second) return;
   const previousUsage = codeUsage;
   codeUsage = {};
+  codeSortSnapshot = {};
   codeUsageWrite = codeUsageWrite.catch(() => undefined).then(() => clearStoredVault());
   try {
     await codeUsageWrite;
@@ -2893,6 +2912,34 @@ function buildShell(): void {
     searchInputEl.focus();
   });
   resultCountEl = h('span', { class: 'result-count', id: 'result-count' }, '');
+  const sortSegments = h('div', { class: 'code-sort-segments' });
+  const sortChoices: Array<{ value: CodeSortMode; label: string; title: string }> = [
+    { value: 'frequent', label: t('codes.sortFrequent'), title: t('codes.sortFrequentTitle') },
+    { value: 'name', label: t('codes.sortName'), title: t('codes.sortNameTitle') },
+  ];
+  for (const choice of sortChoices) {
+    const active = state.codeSort === choice.value;
+    sortSegments.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'code-sort-segment' + (active ? ' active' : ''),
+          dataset: { codeSort: choice.value },
+          'aria-pressed': active ? 'true' : 'false',
+          title: choice.title,
+          onclick: () => setCodeSort(choice.value),
+        },
+        choice.label,
+      ),
+    );
+  }
+  codeSortEl = h(
+    'div',
+    { class: 'code-sort hidden', id: 'code-sort', role: 'group', 'aria-label': t('codes.sortAria') },
+    h('span', { class: 'code-sort-label' }, t('codes.sortLabel')),
+    sortSegments,
+  );
   codeCountdownEl = h(
     'div',
     {
@@ -2922,6 +2969,7 @@ function buildShell(): void {
     { class: 'toolbar' },
     h('div', { class: 'search-wrap' }, icon('search', 16), searchInputEl, searchClearEl),
     resultCountEl,
+    codeSortEl,
     codeCountdownEl,
     selectAllWrapEl,
   );
@@ -3072,8 +3120,15 @@ async function init(): Promise<void> {
   } catch {
     storedUsage = {};
   }
+  let storedSort: CodeSortMode = 'frequent';
+  try {
+    storedSort = await readStoredCodeSort();
+  } catch {
+    storedSort = 'frequent';
+  }
   localePreference = storedPreference;
   codeUsage = storedUsage;
+  state.codeSort = storedSort;
   applyLocale(resolveLocale(localePreference, detectBrowserLanguage()));
   buildShell();
   installGlobalListeners();

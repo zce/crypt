@@ -8,6 +8,7 @@ export interface CodeUsageEntry {
 
 /** Local copy statistics keyed by account id; never exported or sent anywhere. */
 export type CodeUsageMap = Record<string, CodeUsageEntry>;
+export type CodeSortMode = 'frequent' | 'name';
 
 export function incrementCodeUsage(usage: CodeUsageMap, accountId: string, now = Date.now()): CodeUsageMap {
   const previous = usage[accountId];
@@ -79,9 +80,15 @@ export function titleConveysService(title: string, service: string): boolean {
   return titleLabel === serviceLabel || titleLabel.includes(serviceLabel);
 }
 
-/** All TOTP accounts matching the search query, most-copied first then title/issuer/username. */
-export function selectCodeAccounts(accounts: readonly Account[], query: string, usage: CodeUsageMap = {}): Account[] {
+/** All TOTP accounts matching the query, sorted by usage (default) or by name. */
+export function selectCodeAccounts(
+  accounts: readonly Account[],
+  query: string,
+  usage: CodeUsageMap = {},
+  sort: CodeSortMode = 'frequent',
+): Account[] {
+  const activeUsage = sort === 'name' ? {} : usage;
   return accounts
     .filter((account) => Boolean(account.totp) && matchesCodeQuery(account, query))
-    .sort((a, b) => compareCodeAccounts(a, b, usage));
+    .sort((a, b) => compareCodeAccounts(a, b, activeUsage));
 }

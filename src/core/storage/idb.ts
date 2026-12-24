@@ -1,6 +1,6 @@
 import { t } from '../i18n';
 import type { LocalePreference } from '../i18n';
-import type { CodeUsageMap } from '../codes';
+import type { CodeSortMode, CodeUsageMap } from '../codes';
 import { createEmptyVault, validateVault } from '../schema';
 import type { Vault } from '../schema';
 import { migrateLegacyPayload } from './legacy';
@@ -19,6 +19,7 @@ export const LOCAL_STORE_NAME = 'vault';
 export const LOCAL_RECORD_KEY = 'data';
 export const LOCAL_PREFS_KEY = 'preferences';
 export const LOCAL_CODE_USAGE_KEY = 'codeUsage';
+export const LOCAL_CODE_SORT_KEY = 'codeSort';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -205,6 +206,46 @@ export async function writeStoredCodeUsage(usage: CodeUsageMap): Promise<void> {
       tx.onerror = () => reject(tx.error ?? new Error(t('core.storage.write_failed')));
       tx.onabort = () => reject(tx.error ?? new Error(t('core.storage.write_aborted')));
       tx.objectStore(LOCAL_STORE_NAME).put(usage, LOCAL_CODE_USAGE_KEY);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function parseCodeSort(raw: unknown): CodeSortMode {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const mode = (raw as { mode?: unknown }).mode;
+    if (mode === 'frequent' || mode === 'name') return mode;
+  }
+  return 'frequent';
+}
+
+/** Reads the persisted Codes sort mode; missing/invalid data falls back to frequent. */
+export async function readStoredCodeSort(): Promise<CodeSortMode> {
+  const db = await openDatabase();
+  try {
+    const raw = await new Promise<unknown>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_STORE_NAME, 'readonly');
+      const request = tx.objectStore(LOCAL_STORE_NAME).get(LOCAL_CODE_SORT_KEY);
+      request.onsuccess = () => resolve(request.result ?? null);
+      request.onerror = () => reject(request.error ?? new Error(t('core.storage.read_failed')));
+      tx.onabort = () => reject(tx.error ?? new Error(t('core.storage.read_failed')));
+    });
+    return parseCodeSort(raw);
+  } finally {
+    db.close();
+  }
+}
+
+export async function writeStoredCodeSort(mode: CodeSortMode): Promise<void> {
+  const db = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_STORE_NAME, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error(t('core.storage.write_failed')));
+      tx.onabort = () => reject(tx.error ?? new Error(t('core.storage.write_aborted')));
+      tx.objectStore(LOCAL_STORE_NAME).put({ mode }, LOCAL_CODE_SORT_KEY);
     });
   } finally {
     db.close();

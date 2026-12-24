@@ -38,6 +38,7 @@ describe('code selection', () => {
     expect(usage.alpha).toEqual({ count: 1, lastCopiedAt: 300 });
     expect(Object.keys(usage).length).toBe(3);
     expect(selectCodeAccounts(accounts, '', usage).map((a) => a.id)).toEqual(['zeta', 'manual', 'alpha', 'aws', 'only']);
+    expect(selectCodeAccounts(accounts, '', usage, 'name').map((a) => a.id)).toEqual(['alpha', 'aws', 'manual', 'only', 'zeta']);
     expect(selectCodeAccounts(accounts, '', {})).toEqual(selectCodeAccounts(accounts, ''));
   });
 
