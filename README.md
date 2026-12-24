@@ -120,11 +120,12 @@ is committed.
 
 ### Management panel (`panel.html`)
 
-- **Language:** the sidebar footer has a `语言 / Language` selector with
-  **Follow browser / 跟随浏览器**, **中文**, and **English**. The default
-  `auto` setting resolves from `chrome.i18n.getUILanguage()` (falling back to
-  `navigator.languages`), mapping `zh-*` to Simplified Chinese and everything
-  else to English. Switching applies immediately without reloading, preserves the
+- **Language:** the sidebar footer has a compact `语言 / Language` segmented
+  switch (`自动` / `Auto`, `中文`, `EN`; full labels in tooltips/aria) above a
+  local-plaintext status card and a full-width `清空保险库` / `Clear vault`
+  action. The default `auto` setting resolves from
+  `chrome.i18n.getUILanguage()` (falling back to `navigator.languages`), mapping
+  `zh-*` to Simplified Chinese and everything else to English. Switching applies immediately without reloading, preserves the
   open editor draft/dirty state, list/sidebar/editor scroll, search and
   selection; the preference is persisted in IndexedDB
   (`vault` store → key `preferences` → `{ locale: 'auto' | 'zh' | 'en' }`) and

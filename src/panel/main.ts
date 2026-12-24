@@ -510,20 +510,34 @@ function renderSidebar(): void {
   });
   nav.scrollTop = previousScroll;
 
-  const languageSelect = h(
-    'select',
-    {
-      class: 'select language-select',
-      id: 'language-select',
-      'aria-label': t('language.selectAria'),
-      onchange: (event: Event) => {
-        void changeLocalePreference((event.target as HTMLSelectElement).value as LocalePreference);
-      },
-    },
-    h('option', { value: 'auto', selected: localePreference === 'auto' }, t('language.auto')),
-    h('option', { value: 'zh', selected: localePreference === 'zh' }, t('language.zh')),
-    h('option', { value: 'en', selected: localePreference === 'en' }, t('language.en')),
-  ) as HTMLSelectElement;
+  const languageSegments = h('div', {
+    class: 'language-segments',
+    role: 'group',
+    'aria-label': t('language.selectAria'),
+  });
+  const languageChoices: Array<{ value: LocalePreference; label: string; title: string }> = [
+    { value: 'auto', label: t('language.autoShort'), title: t('language.auto') },
+    { value: 'zh', label: t('language.zh'), title: t('language.zh') },
+    { value: 'en', label: t('language.enShort'), title: t('language.en') },
+  ];
+  for (const choice of languageChoices) {
+    const active = localePreference === choice.value;
+    languageSegments.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'language-segment' + (active ? ' active' : ''),
+          dataset: { localePreference: choice.value },
+          'aria-pressed': active ? 'true' : 'false',
+          'aria-label': choice.title,
+          title: choice.title,
+          onclick: () => void changeLocalePreference(choice.value),
+        },
+        choice.label,
+      ),
+    );
+  }
 
   sidebarEl.appendChild(
     h(
@@ -531,12 +545,16 @@ function renderSidebar(): void {
       { class: 'sidebar-footer' },
       h(
         'div',
-        { class: 'sidebar-language' },
-        icon('globe', 13),
-        h('label', { class: 'language-label', for: 'language-select' }, t('language.label')),
-        languageSelect,
+        { class: 'sidebar-utility' },
+        h('span', { class: 'language-heading' }, icon('globe', 12), t('language.label')),
+        languageSegments,
       ),
-      h('p', { class: 'sidebar-note' }, t('sidebar.note')),
+      h(
+        'div',
+        { class: 'sidebar-note-card' },
+        h('span', { class: 'sidebar-note-icon' }, icon('shield', 14)),
+        h('p', { class: 'sidebar-note' }, t('sidebar.note')),
+      ),
       h(
         'button',
         {
@@ -546,8 +564,8 @@ function renderSidebar(): void {
           disabled: state.vault.accounts.length === 0,
           onclick: () => void clearVault(),
         },
-        icon('trash', 12),
-        t('sidebar.clear'),
+        icon('trash', 13),
+        h('span', {}, t('sidebar.clear')),
       ),
     ),
   );
@@ -2679,8 +2697,10 @@ function rerenderForLanguage(): void {
   const listScroll = listScrollEl?.scrollTop ?? 0;
   const sidebarScroll = sidebarNavEl?.scrollTop ?? 0;
   const editorScroll = editorRegionEl?.scrollTop ?? 0;
-  const hadLanguageFocus =
-    document.activeElement instanceof HTMLElement && document.activeElement.id === 'language-select';
+  const focusedPreference =
+    document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('language-segment')
+      ? document.activeElement.dataset.localePreference ?? null
+      : null;
   stopTotpTicker();
   if (toastTimer !== undefined) {
     window.clearTimeout(toastTimer);
@@ -2695,12 +2715,16 @@ function rerenderForLanguage(): void {
   listScrollEl.scrollTop = listScroll;
   renderEditor();
   editorRegionEl.scrollTop = editorScroll;
-  if (hadLanguageFocus) {
-    window.requestAnimationFrame(() => document.getElementById('language-select')?.focus());
+  if (focusedPreference) {
+    window.requestAnimationFrame(() => {
+      const selector = '.language-segment[data-locale-preference="' + focusedPreference + '"]';
+      document.querySelector<HTMLButtonElement>(selector)?.focus();
+    });
   }
 }
 
 async function changeLocalePreference(preference: LocalePreference): Promise<void> {
+  if (preference === localePreference) return;
   localePreference = preference;
   applyLocale(resolveLocale(preference, detectBrowserLanguage()));
   rerenderForLanguage();

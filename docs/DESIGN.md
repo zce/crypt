@@ -157,8 +157,9 @@ the vault record (language preference is preserved).
   getters, and core diagnostics (CSV, TOTP, providers, planner, storage, legacy
   migration) are generated through `t()`; `TotpError.message` is a getter so
   already-created errors follow a locale switch.
-- **Preference and propagation.** The sidebar footer selector offers
-  `auto` / `zh` / `en` and persists `{ locale }` under IndexedDB
+- **Preference and propagation.** The sidebar footer segmented switch offers
+  `auto` / `zh` / `en` (compact `自动`/`Auto`, `中文`, `EN` labels with full
+  accessibility/tooltips) and persists `{ locale }` under IndexedDB
   `crypt-local` → store `vault` → key `preferences`. The background
   `CRYPT_GET_MATCHES` reply includes the resolved locale alongside matched
   credentials, which the content script uses for datalist fallback labels
