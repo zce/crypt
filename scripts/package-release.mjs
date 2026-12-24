@@ -1,9 +1,21 @@
 #!/usr/bin/env node
-// Validates release metadata and packages dist/ into a store-ready extension zip.
+// Validates release metadata and packages dist/ into a Chrome Web Store-ready zip.
+// The Chrome Web Store rejects manifests containing a "key" field; the release ZIP
+// strips it without touching the repository's local-development manifest.
 // Usage: node scripts/package-release.mjs [--tag vX.Y.Z]
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,12 +55,6 @@ for (const file of requiredFiles) {
 }
 const distManifest = JSON.parse(readFileSync(path.join(distDir, 'manifest.json'), 'utf8'));
 if (distManifest.version !== version) fail(`dist/manifest.json version (${distManifest.version}) does not match ${version}; rebuild first`);
-if (typeof manifest.key !== 'string' || !manifest.key) fail('public/manifest.json has no key field');
-const extensionId = createHash('sha256')
-  .update(Buffer.from(manifest.key, 'base64'))
-  .digest('hex')
-  .slice(0, 32)
-  .replace(/[0-9a-f]/g, (char) => String.fromCharCode(97 + Number.parseInt(char, 16)));
 
 const releaseDir = path.join(root, 'release');
 rmSync(releaseDir, { recursive: true, force: true });
@@ -56,11 +62,26 @@ mkdirSync(releaseDir, { recursive: true });
 const zipName = `crypt-${tag}.zip`;
 const checksumName = `${zipName}.sha256`;
 const zipPath = path.join(releaseDir, zipName);
+
+const stageDir = mkdtempSync(path.join(tmpdir(), 'crypt-release-'));
 try {
-  execFileSync('zip', ['-qr', '-X', zipPath, '.'], { cwd: distDir, stdio: 'inherit' });
-} catch (error) {
-  fail(`zip failed (is the zip CLI installed?): ${error instanceof Error ? error.message : String(error)}`);
+  cpSync(distDir, stageDir, { recursive: true });
+  const stageManifestPath = path.join(stageDir, 'manifest.json');
+  const stageManifest = JSON.parse(readFileSync(stageManifestPath, 'utf8'));
+  if (stageManifest.version !== version) fail('staged manifest version mismatch');
+  delete stageManifest.key;
+  writeFileSync(stageManifestPath, JSON.stringify(stageManifest, null, 2) + '\n');
+  const verifiedManifest = JSON.parse(readFileSync(stageManifestPath, 'utf8'));
+  if ('key' in verifiedManifest) fail('staged manifest still contains key');
+  try {
+    execFileSync('zip', ['-qr', '-X', zipPath, '.'], { cwd: stageDir, stdio: 'inherit' });
+  } catch (error) {
+    fail(`zip failed (is the zip CLI installed?): ${error instanceof Error ? error.message : String(error)}`);
+  }
+} finally {
+  rmSync(stageDir, { recursive: true, force: true });
 }
+
 const zipBytes = readFileSync(zipPath);
 const sha256 = createHash('sha256').update(zipBytes).digest('hex');
 writeFileSync(path.join(releaseDir, checksumName), `${sha256}  ${zipName}\n`);
@@ -72,7 +93,6 @@ const outputs = {
   zip_path: `release/${zipName}`,
   sha256_path: `release/${checksumName}`,
   sha256,
-  extension_id: extensionId,
 };
 if (process.env.GITHUB_OUTPUT) {
   appendFileSync(
@@ -86,4 +106,4 @@ console.log(`Packaged Crypt ${tag}`);
 console.log(`  file:         release/${zipName} (${zipBytes.length} bytes)`);
 console.log(`  sha256:       ${sha256}`);
 console.log(`  checksum:     release/${checksumName}`);
-console.log(`  extension id: ${extensionId}`);
+console.log('  manifest:     key field stripped for Chrome Web Store upload');

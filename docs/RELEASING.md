@@ -25,8 +25,10 @@ The workflow fails early if the tag does not equal `v${manifest.version}`, if
 tests/build fail, or if `dist/manifest.json` is stale. A successful package job
 creates:
 
-- `release/crypt-vX.Y.Z.zip` — `manifest.json` at the ZIP root, ready for the
-  Chrome Web Store or unpacked testing;
+- `release/crypt-vX.Y.Z.zip` — `manifest.json` at the ZIP root with the local
+  `key` field **removed** (Chrome Web Store rejects packages whose manifest
+  contains `key`); the repository's `public/manifest.json` keeps its key for
+  unpacked development;
 - `release/crypt-vX.Y.Z.zip.sha256` — checksum attached to the GitHub Release.
 
 Re-running a failed workflow is safe: an existing GitHub Release receives the
@@ -55,10 +57,19 @@ is disabled by default and runs only when all of the following are configured.
 ### 1. One-time store prerequisites
 
 - The extension must already exist in the Chrome Web Store Developer Dashboard.
-  API v2 cannot create a brand-new item: upload the first package manually in
-  the dashboard once.
-- The store item must match the extension ID derived from `public/manifest.json`
-  `key`: `ndfflbnaomjameeonkhljaebcflhpbhg`. Do not rotate that key.
+  API v2 cannot create a brand-new item: upload the first release ZIP manually
+  in the dashboard once. That first upload also assigns the store item ID.
+- Release ZIPs strip the local-development `key` field. The local unpacked ID
+  (`ndfflbnaomjameeonkhljaebcflhpbhg`, derived from `public/manifest.json`)
+  therefore differs from the store-assigned item ID; this is expected.
+- After the first upload, open the store item's Package page and copy its
+  32-character item ID (lowercase `a-p`) into the `CWS_EXTENSION_ID` variable.
+  Do not use the UUID from the Developer Dashboard account URL.
+- Optional: to make local unpacked builds share the store ID, copy the store's
+  public key from the Package tab into `public/manifest.json` `key` and rebuild.
+  Changing that key changes the unpacked extension ID and makes the existing
+  local IndexedDB vault unreachable under the new origin; export a Crypt backup
+  first and import it after loading the changed build.
 - Complete the store listing/privacy fields and keep 2FA enabled on the
   publisher Google account (required for publishing).
 - Every release must use a version higher than the currently published version;
@@ -93,10 +104,11 @@ Settings → Secrets and variables → Actions:
 | Secret | `CWS_CLIENT_SECRET` | OAuth client secret |
 | Secret | `CWS_REFRESH_TOKEN` | Refresh token with the `chromewebstore` scope |
 | Variable | `CWS_PUBLISHER_ID` | Publisher ID from Developer Dashboard → Account |
+| Variable | `CWS_EXTENSION_ID` | Store-assigned 32-character item ID (lowercase `a-p`) from the item's Package page after the first upload |
 | Variable | `CWS_PUBLISH` | `true` to enable the publish job; omit/anything else to disable |
 
-The extension ID is derived automatically from the manifest key by the package
-job; no separate extension ID variable is required.
+`CWS_EXTENSION_ID` is the store item ID, not the local unpacked ID and not an
+account UUID. The publish job fails fast if it is missing or malformed.
 
 The job targets the `chrome-web-store` GitHub environment. If you add required
 reviewers to that environment in repository settings, every store submission
@@ -116,7 +128,7 @@ npm run release:cws -- --dry-run
 `scripts/publish-cws.mjs`:
 
 1. Exchanges the refresh token for a short-lived access token.
-2. Calls `fetchStatus` and fails with a clear message if the item is taken down,
+2. Calls `fetchStatus` on the store item `publishers/{publisherId}/items/{extensionId}` and fails with a clear message if the item is taken down,
    a different version is still `PENDING_REVIEW`/`STAGED`, or the new version is
    not higher than the published one. Already-published/already-submitted target
    versions are skipped idempotently.

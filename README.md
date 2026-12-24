@@ -110,9 +110,9 @@ npm run extension-id # prints the stable extension id from manifest "key"
 
 Tagged releases are built and packaged by GitHub Actions
 (`.github/workflows/release.yml`): pushing `vX.Y.Z` runs tests/build, creates a
-`crypt-vX.Y.Z.zip` + SHA-256 checksum, attaches them to the GitHub Release, and
-can optionally upload and submit the same ZIP to the Chrome Web Store via API
-v2. See [`docs/RELEASING.md`](docs/RELEASING.md) for release steps and Chrome
+store-ready `crypt-vX.Y.Z.zip` (manifest `key` stripped) + SHA-256 checksum,
+attaches them to the GitHub Release, and can optionally upload and submit the
+same ZIP to the Chrome Web Store via API v2. See [`docs/RELEASING.md`](docs/RELEASING.md) for release steps and Chrome
 Web Store credential setup.
 
 `dist/` is self-contained. After code changes run `npm run build` and press
@@ -128,10 +128,19 @@ ID from SHA-256 of its DER form:
 ndfflbnaomjameeonkhljaebcflhpbhg
 ```
 
-**Do not remove or change `key` in `public/manifest.json`.** IndexedDB is isolated
-per extension origin; changing the ID makes the existing local vault
-(`crypt-local`) unreachable and looks like a fresh install. Only the public key
-is committed.
+**Do not remove or change `key` in `public/manifest.json` for local unpacked
+development.** IndexedDB is isolated per extension origin; changing the ID makes
+the existing local vault (`crypt-local`) unreachable and looks like a fresh
+install. Only the public key is committed.
+
+Release ZIPs built by `scripts/package-release.mjs` intentionally strip `key`
+from their packaged `manifest.json`: Chrome Web Store rejects uploads whose
+manifest contains `key` and assigns its own store item ID on the first manual
+upload. To make local unpacked builds use the store ID later, copy the public
+key from the store item's Package tab into `public/manifest.json` `key` and
+rebuild (export a Crypt backup first, because the origin/ID changes). The store
+publishing workflow reads the store-assigned item ID from the `CWS_EXTENSION_ID`
+repository variable, not from the local manifest key.
 
 ### Upgrading from 0.2.x
 

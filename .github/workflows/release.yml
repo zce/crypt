@@ -23,7 +23,6 @@ jobs:
       tag: ${{ steps.package.outputs.tag }}
       zip_path: ${{ steps.package.outputs.zip_path }}
       sha256_path: ${{ steps.package.outputs.sha256_path }}
-      extension_id: ${{ steps.package.outputs.extension_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -97,7 +96,7 @@ jobs:
       - name: Upload and submit to Chrome Web Store
         env:
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
-          CWS_EXTENSION_ID: ${{ needs.package.outputs.extension_id }}
+          CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
           CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
           CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
           CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}

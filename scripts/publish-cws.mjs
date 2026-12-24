@@ -2,8 +2,7 @@
 // Uploads a packaged extension and submits it for review via Chrome Web Store API v2.
 // Usage: node scripts/publish-cws.mjs [--dry-run]
 // Required env: CWS_PUBLISHER_ID, CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN,
-// CWS_EXTENSION_ID (or derived from public/manifest.json), CWS_ZIP_PATH (unless --dry-run).
-import { createHash } from 'node:crypto';
+// CWS_EXTENSION_ID (32-character store item ID), CWS_ZIP_PATH (unless --dry-run).
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,16 +24,6 @@ function requiredEnv(name) {
   const value = process.env[name]?.trim();
   if (!value) fail(`missing required environment variable ${name}`);
   return value;
-}
-
-function deriveExtensionId() {
-  const manifest = JSON.parse(readFileSync(path.join(root, 'public/manifest.json'), 'utf8'));
-  if (typeof manifest.key !== 'string' || !manifest.key) fail('public/manifest.json has no key field');
-  return createHash('sha256')
-    .update(Buffer.from(manifest.key, 'base64'))
-    .digest('hex')
-    .slice(0, 32)
-    .replace(/[0-9a-f]/g, (char) => String.fromCharCode(97 + Number.parseInt(char, 16)));
 }
 
 function googleErrorMessage(status, text) {
@@ -96,7 +85,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
   const publisherId = requiredEnv('CWS_PUBLISHER_ID');
-  const extensionId = process.env.CWS_EXTENSION_ID?.trim() || deriveExtensionId();
+  const extensionId = requiredEnv('CWS_EXTENSION_ID');
+  if (!/^[a-p]{32}$/.test(extensionId)) {
+    fail('CWS_EXTENSION_ID must be the 32-character Chrome Web Store item ID (lowercase a-p), not an account UUID');
+  }
   const clientId = requiredEnv('CWS_CLIENT_ID');
   const clientSecret = requiredEnv('CWS_CLIENT_SECRET');
   const refreshToken = requiredEnv('CWS_REFRESH_TOKEN');
