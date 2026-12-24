@@ -240,7 +240,7 @@ button:disabled { cursor: not-allowed; }
 .search-wrap { position: relative; flex: 1 1 auto; max-width: 460px; min-width: 160px; }
 .search-wrap > .icon { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--text-3); pointer-events: none; }
 
-.search-input { height: 30px; padding-left: 29px; padding-right: 30px; font-size: 12px; }
+.input.search-input { height: 30px; padding-left: 30px; padding-right: 30px; font-size: 12px; }
 
 .search-clear {
   position: absolute;
