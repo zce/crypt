@@ -412,6 +412,7 @@ crypt/
 ├── docs/PRIVACY.md              # store privacy policy
 ├── store/listing.md             # Chrome Web Store copy, permissions, screenshots index
 ├── store/screenshots/           # 1280x800 synthetic-data listing screenshots (zh/en)
+├── store/promo/                 # 440x280 small + 1400x560 marquee promo tiles
 ├── .github/workflows/           # ci.yml (main/PR) + release.yml (tag v*)
 ├── public/manifest.json         # MV3, clipboardRead, toolbar action, content script, key
 ├── public/_locales/             # en + zh_CN manifest messages

@@ -8,6 +8,8 @@ Assets for the initial store submission. All screenshots use synthetic demo data
 - **Category:** Productivity
 - **Languages:** 中文（简体）, English
 - **Store icon:** `public/icons/icon-128.png` (128×128 PNG)
+- **Homepage URL:** https://github.com/zce/crypt
+- **Support URL:** https://github.com/zce/crypt/issues
 - **Privacy policy URL:** https://github.com/zce/crypt/blob/main/docs/PRIVACY.md
 
 ### Short description (summary, ≤132 characters)
@@ -56,7 +58,11 @@ English:
 - `store/screenshots/en-02-codes.png` — Codes panel
 - `store/screenshots/en-03-editor.png` — account editor with TOTP
 
-Screenshots use synthetic accounts, passwords, and TOTP secrets only.
+Promo tiles (global, 24-bit RGB PNG):
+- `store/promo/promo-440x280.png` — small promo tile (440×280)
+- `store/promo/promo-1400x560.png` — marquee promo tile (1400×560)
+
+Screenshots and promo tiles use synthetic accounts, passwords, and TOTP secrets only.
 
 ## Privacy practices (dashboard answers)
 
