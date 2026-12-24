@@ -153,6 +153,30 @@ footer offers a
 dialogs (count summary, then irreversible-action confirmation) before clearing
 the vault record (language preference is preserved).
 
+### Codes view (live TOTP)
+
+The sidebar Codes section derives presets from existing account fields without
+schema changes: `all` (has `totp`), `manual` (has `totp` and
+`primarySiteKey` is null), `totpOnly` (has `totp` and empty password), and
+`nonStandard` (not 6 digits / 30 seconds / SHA1; hidden when count is zero).
+`src/core/codes.ts` owns all preset predicates, counts, faceted trait tallies,
+search matching and deterministic sorting so the panel stays thin and selectors
+are unit tested.
+
+The Codes view reuses the list scroll container with a responsive card grid:
+each card shows title, service/issuer pill, username, large split code,
+countdown bar/seconds and copy/edit actions. A single 500 ms global ticker
+regenerates codes only when the counter/config changes and updates remaining
+seconds/progress; it has no effect outside the Codes view and never exposes TOTP
+secrets. Clicking a card copies a freshly generated code (not a cached digit
+string) and marks the card copied only on success. Edit opens the existing
+editor drawer; closing returns to the same Codes view. Trait filter chips
+(period 30/60/other, digits 6/7/8, algorithm SHA1/SHA256/SHA512) are faceted:
+each group's counts are computed with the other active groups and search applied,
+and zero-count inactive options are disabled. Codes mode hides row checkboxes,
+select-all and bulk delete; clicking a sidebar site/tag exits to the accounts
+view.
+
 ## 7. Internationalization
 
 - **Single runtime dictionary.** `src/core/i18n.ts` owns typed zh/en dictionaries

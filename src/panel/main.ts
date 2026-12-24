@@ -11,6 +11,23 @@ import type { LocalePreference, MessageKey, Vars } from '../core/i18n';
 import type { Account, TotpSecret, Vault } from '../core/schema';
 import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri, parseTotpValue, toOtpAuthUri } from '../core/totp';
 import { buildImportPreview } from '../core/import/planner';
+import {
+  accountsForCodePreset,
+  codePresetCounts,
+  matchesCodeAlgorithm,
+  matchesCodeDigits,
+  matchesCodePeriod,
+  matchesCodeQuery,
+  selectCodeAccounts,
+  tallyCodeTraits,
+} from '../core/codes';
+import type {
+  CodeAlgorithmFilter,
+  CodeDigitsFilter,
+  CodeFilters,
+  CodePeriodFilter,
+  CodePreset,
+} from '../core/codes';
 import type { ImportPreview } from '../core/import/planner';
 import { EXPORT_FORMATS, PROVIDERS, autoDetectProvider, getExportFormat } from '../core/providers';
 import type { ProviderId, VaultProvider } from '../core/providers';
@@ -98,12 +115,24 @@ interface EditorState {
 
 interface AppState {
   vault: Vault;
+  view: 'accounts' | 'codes';
   filter: Filter;
+  codePreset: CodePreset;
+  codePeriod: CodePeriodFilter;
+  codeDigits: CodeDigitsFilter;
+  codeAlgorithm: CodeAlgorithmFilter;
   query: string;
   editor: EditorState | null;
   sidebarOpen: boolean;
   exportMenuOpen: boolean;
 }
+
+const CODE_PRESET_TITLE_KEYS: Record<CodePreset, MessageKey> = {
+  all: 'codes.preset.all',
+  manual: 'codes.preset.manual',
+  totpOnly: 'codes.preset.totpOnly',
+  nonStandard: 'codes.preset.nonStandard',
+};
 
 interface DialogOptions {
   title: string;
@@ -130,6 +159,7 @@ let selectAllCheckboxEl: HTMLInputElement;
 let bulkBarEl: HTMLElement;
 let bulkCountEl: HTMLElement;
 let bulkDeleteButton: HTMLButtonElement;
+let codeFilterBarEl: HTMLElement;
 let editorRegionEl: HTMLElement;
 let exportWrapEl: HTMLElement;
 let exportMenuEl: HTMLElement;
@@ -137,6 +167,9 @@ let modalRootEl: HTMLElement;
 let toastRootEl: HTMLElement;
 let toastTimer: number | undefined;
 let totpTicker: number | undefined;
+let codesTicker: number | undefined;
+let codesTickerRun = 0;
+let codesTickInFlight = false;
 let localePreference: LocalePreference = 'auto';
 
 const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
@@ -147,10 +180,16 @@ let urlEditorMode: 'list' | 'multiline' = 'list';
 let saveInFlight = false;
 let visibleAccountIds: string[] = [];
 const selectedAccountIds = new Set<string>();
+const codeSnapshots = new Map<string, { key: string; counter: number; code: string }>();
 
 const state: AppState = {
   vault: createEmptyVault(),
+  view: 'accounts',
   filter: { type: 'all' },
+  codePreset: 'all',
+  codePeriod: 'all',
+  codeDigits: 'all',
+  codeAlgorithm: 'all',
   query: '',
   editor: null,
   sidebarOpen: false,
@@ -345,6 +384,7 @@ function toggleExportMenu(): void {
 }
 
 function setFilter(filter: Filter): void {
+  state.view = 'accounts';
   state.filter = filter;
   selectedAccountIds.clear();
   setSidebarOpen(false);
@@ -352,6 +392,37 @@ function setFilter(filter: Filter): void {
   renderSidebar();
   updateHeader();
   renderList('top');
+}
+
+function setCodePreset(preset: CodePreset): void {
+  state.view = 'codes';
+  state.filter = { type: 'all' };
+  state.codePreset = preset;
+  state.codePeriod = 'all';
+  state.codeDigits = 'all';
+  state.codeAlgorithm = 'all';
+  selectedAccountIds.clear();
+  setSidebarOpen(false);
+  closeExportMenu();
+  renderSidebar();
+  updateHeader();
+  renderList('top');
+}
+
+function resetCodeTraitFilters(): void {
+  state.codePeriod = 'all';
+  state.codeDigits = 'all';
+  state.codeAlgorithm = 'all';
+}
+
+function currentCodeFilters(): CodeFilters {
+  return {
+    preset: state.codePreset,
+    period: state.codePeriod,
+    digits: state.codeDigits,
+    algorithm: state.codeAlgorithm,
+    query: state.query,
+  };
 }
 
 function normalizeFilter(): void {
@@ -362,6 +433,9 @@ function normalizeFilter(): void {
   } else if (filter.type === 'tag') {
     const exists = state.vault.accounts.some((account) => account.tags?.includes(filter.tag));
     if (!exists) state.filter = { type: 'all' };
+  }
+  if (state.view === 'codes' && state.codePreset === 'nonStandard' && codePresetCounts(state.vault.accounts).nonStandard === 0) {
+    state.codePreset = 'all';
   }
 }
 
@@ -403,6 +477,24 @@ function getScopedAccounts(): Account[] {
 
 function updateHeader(): void {
   const accounts = state.vault.accounts;
+  searchInputEl.placeholder = t(state.view === 'codes' ? 'search.placeholderCodes' : 'search.placeholder');
+  searchInputEl.setAttribute('aria-label', t(state.view === 'codes' ? 'search.ariaCodes' : 'search.aria'));
+  if (state.view === 'codes') {
+    const presetAccounts = accountsForCodePreset(accounts, state.codePreset);
+    const visible = selectCodeAccounts(accounts, currentCodeFilters());
+    const hasTraitFilter =
+      state.codePeriod !== 'all' || state.codeDigits !== 'all' || state.codeAlgorithm !== 'all';
+    titleEl.textContent = t(CODE_PRESET_TITLE_KEYS[state.codePreset]);
+    subtitleEl.textContent = plural('count.code.one', 'count.code.many', presetAccounts.length);
+    resultCountEl.textContent =
+      state.query.trim() !== '' || hasTraitFilter
+        ? t('codes.showing', { visible: visible.length, total: presetAccounts.length })
+        : plural('count.code.one', 'count.code.many', presetAccounts.length);
+    searchClearEl.classList.toggle('hidden', state.query === '');
+    renderCodeFilters();
+    return;
+  }
+
   const scoped = getScopedAccounts();
   const visible = applySearch(scoped);
   let title = t('sidebar.allAccounts');
@@ -423,6 +515,142 @@ function updateHeader(): void {
     ? t('result.showing', { visible: visible.length, accounts: plural('count.account.one', 'count.account.many', scoped.length) })
     : plural('count.account.one', 'count.account.many', scoped.length);
   searchClearEl.classList.toggle('hidden', state.query === '');
+  renderCodeFilters();
+}
+
+function renderCodeFilters(): void {
+  if (!codeFilterBarEl) return;
+  clear(codeFilterBarEl);
+  if (state.view !== 'codes') {
+    codeFilterBarEl.classList.add('hidden');
+    return;
+  }
+  codeFilterBarEl.classList.remove('hidden');
+  const presetAccounts = accountsForCodePreset(state.vault.accounts, state.codePreset);
+  if (presetAccounts.length === 0) {
+    codeFilterBarEl.classList.add('hidden');
+    return;
+  }
+  const query = state.query.trim();
+  const searchScoped = query ? presetAccounts.filter((account) => matchesCodeQuery(account, query)) : presetAccounts;
+  const periodCounts = tallyCodeTraits(
+    searchScoped.filter((account) => matchesCodeDigits(account, state.codeDigits) && matchesCodeAlgorithm(account, state.codeAlgorithm)),
+  ).period;
+  const digitsCounts = tallyCodeTraits(
+    searchScoped.filter((account) => matchesCodePeriod(account, state.codePeriod) && matchesCodeAlgorithm(account, state.codeAlgorithm)),
+  ).digits;
+  const algorithmCounts = tallyCodeTraits(
+    searchScoped.filter((account) => matchesCodePeriod(account, state.codePeriod) && matchesCodeDigits(account, state.codeDigits)),
+  ).algorithm;
+  const refresh = (): void => {
+    updateHeader();
+    renderList('top');
+  };
+
+  const appendGroup = (
+    groupKey: 'period' | 'digits' | 'algorithm',
+    labelKey: MessageKey,
+    options: Array<{ value: string; label: string; count: number; active: boolean; onClick: () => void }>,
+  ): void => {
+    const groupEl = h('div', { class: 'code-filter-group', role: 'group', 'aria-label': t(labelKey) });
+    groupEl.appendChild(h('span', { class: 'code-filter-label' }, t(labelKey)));
+    for (const option of options) {
+      const disabled = option.count === 0 && !option.active;
+      groupEl.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'code-filter-chip' + (option.active ? ' active' : ''),
+            dataset: { codeFilter: groupKey, codeValue: option.value },
+            'aria-pressed': option.active ? 'true' : 'false',
+            disabled,
+            onclick: option.onClick,
+          },
+          option.label,
+          h('span', { class: 'code-filter-count' }, String(option.count)),
+        ),
+      );
+    }
+    codeFilterBarEl.appendChild(groupEl);
+  };
+
+  const periodOptions: Array<{ value: CodePeriodFilter; label: string }> = [
+    { value: 'all', label: t('codes.filterAll') },
+    { value: '30', label: t('codes.periodSeconds', { seconds: 30 }) },
+    { value: '60', label: t('codes.periodSeconds', { seconds: 60 }) },
+    { value: 'custom', label: t('codes.filterCustom') },
+  ];
+  appendGroup(
+    'period',
+    'codes.filterPeriod',
+    periodOptions.map((option) => ({
+      ...option,
+      count: periodCounts[option.value],
+      active: state.codePeriod === option.value,
+      onClick: () => {
+        state.codePeriod = option.value;
+        refresh();
+      },
+    })),
+  );
+
+  const digitsOptions: Array<{ value: CodeDigitsFilter; label: string }> = [
+    { value: 'all', label: t('codes.filterAll') },
+    { value: '6', label: t('editor.totpDigitsOption', { count: 6 }) },
+    { value: '7', label: t('editor.totpDigitsOption', { count: 7 }) },
+    { value: '8', label: t('editor.totpDigitsOption', { count: 8 }) },
+  ];
+  appendGroup(
+    'digits',
+    'codes.filterDigits',
+    digitsOptions.map((option) => ({
+      ...option,
+      count: digitsCounts[option.value],
+      active: state.codeDigits === option.value,
+      onClick: () => {
+        state.codeDigits = option.value;
+        refresh();
+      },
+    })),
+  );
+
+  const algorithmOptions: Array<{ value: CodeAlgorithmFilter; label: string }> = [
+    { value: 'all', label: t('codes.filterAll') },
+    { value: 'SHA1', label: 'SHA1' },
+    { value: 'SHA256', label: 'SHA256' },
+    { value: 'SHA512', label: 'SHA512' },
+  ];
+  appendGroup(
+    'algorithm',
+    'codes.filterAlgorithm',
+    algorithmOptions.map((option) => ({
+      ...option,
+      count: algorithmCounts[option.value],
+      active: state.codeAlgorithm === option.value,
+      onClick: () => {
+        state.codeAlgorithm = option.value;
+        refresh();
+      },
+    })),
+  );
+
+  if (state.codePeriod !== 'all' || state.codeDigits !== 'all' || state.codeAlgorithm !== 'all') {
+    codeFilterBarEl.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ghost btn-sm code-filter-reset',
+          onclick: () => {
+            resetCodeTraitFilters();
+            refresh();
+          },
+        },
+        t('codes.clearFilters'),
+      ),
+    );
+  }
 }
 
 function renderSidebar(): void {
@@ -446,7 +674,7 @@ function renderSidebar(): void {
     'button',
     {
       type: 'button',
-      class: 'nav-item' + (state.filter.type === 'all' ? ' active' : ''),
+      class: 'nav-item' + (state.view === 'accounts' && state.filter.type === 'all' ? ' active' : ''),
       dataset: { filterType: 'all', filterValue: 'all' },
       onclick: () => setFilter({ type: 'all' }),
     },
@@ -456,12 +684,40 @@ function renderSidebar(): void {
   );
   nav.appendChild(allItem);
 
+  const codeCounts = codePresetCounts(accounts);
+  nav.appendChild(h('div', { class: 'nav-heading' }, t('codes.heading')));
+  const codePresets: Array<{ preset: CodePreset; count: number }> = [
+    { preset: 'all', count: codeCounts.all },
+    { preset: 'manual', count: codeCounts.manual },
+    { preset: 'totpOnly', count: codeCounts.totpOnly },
+    ...(codeCounts.nonStandard > 0 ? [{ preset: 'nonStandard' as const, count: codeCounts.nonStandard }] : []),
+  ];
+  for (const entry of codePresets) {
+    const active = state.view === 'codes' && state.codePreset === entry.preset;
+    const label = t(CODE_PRESET_TITLE_KEYS[entry.preset]);
+    nav.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'nav-item nav-sub' + (active ? ' active' : ''),
+          dataset: { codePreset: entry.preset },
+          title: label,
+          onclick: () => setCodePreset(entry.preset),
+        },
+        h('span', { class: 'nav-icon' }, icon('clock', 14)),
+        h('span', { class: 'nav-label' }, label),
+        h('span', { class: 'nav-count' }, String(entry.count)),
+      ),
+    );
+  }
+
   nav.appendChild(h('div', { class: 'nav-heading' }, t('sidebar.sites')));
   if (groups.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, t('sidebar.noSites')));
   for (const group of groups) {
     const domain = group.domain;
     const label = domain ?? t('common.ungrouped');
-    const active = state.filter.type === 'site' && state.filter.domain === domain;
+    const active = state.view === 'accounts' && state.filter.type === 'site' && state.filter.domain === domain;
     nav.appendChild(
       h(
         'button',
@@ -482,7 +738,7 @@ function renderSidebar(): void {
   nav.appendChild(h('div', { class: 'nav-heading' }, t('sidebar.tags')));
   if (tags.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, t('sidebar.noTags')));
   for (const entry of tags) {
-    const active = state.filter.type === 'tag' && state.filter.tag === entry.tag;
+    const active = state.view === 'accounts' && state.filter.type === 'tag' && state.filter.tag === entry.tag;
     nav.appendChild(
       h(
         'button',
@@ -715,6 +971,12 @@ function applySelectionToRows(): void {
 
 function updateSelectionUi(): void {
   if (!bulkBarEl) return;
+  if (state.view === 'codes') {
+    bulkBarEl.classList.add('hidden');
+    selectAllWrapEl.classList.add('hidden');
+    bulkDeleteButton.disabled = true;
+    return;
+  }
   const count = selectedAccountIds.size;
   bulkBarEl.classList.toggle('hidden', count === 0);
   bulkCountEl.textContent = plural('bulk.selected.one', 'bulk.selected.many', count);
@@ -792,9 +1054,196 @@ async function bulkDeleteSelected(): Promise<void> {
   showToast(t(ids.length === 1 ? 'toast.bulkDeleted.one' : 'toast.bulkDeleted.many', { count: ids.length }), 'success');
 }
 
+function buildCodeCard(account: Account): HTMLElement {
+  const totp = account.totp!;
+  const issuer = totp.issuer?.trim() ?? '';
+  const serviceTag = issuer || primarySiteKey(account) || '';
+  const showService = serviceTag !== '' && serviceTag.toLowerCase() !== account.title.trim().toLowerCase();
+  const card = h(
+    'article',
+    { class: 'code-card', dataset: { accountId: account.id } },
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'code-copy',
+        title: t('editor.copyCodeTitle'),
+        'aria-label': t('codes.copyAria', { title: account.title }),
+        onclick: () => {
+          void copyTotpCode(totp).then((copied) => {
+            if (!copied) return;
+            card.classList.add('copied');
+            window.setTimeout(() => card.classList.remove('copied'), 650);
+          });
+        },
+      },
+      h(
+        'div',
+        { class: 'code-card-head' },
+        h(
+          'div',
+          { class: 'code-title-line' },
+          h('span', { class: 'code-title', title: account.title }, account.title),
+          showService ? h('span', { class: 'pill pill-service' }, serviceTag) : null,
+        ),
+        h(
+          'div',
+          { class: 'code-username' + (account.username.trim() ? '' : ' muted') },
+          account.username.trim() || t('common.emptyValue'),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'code-digits-row' },
+        h('span', { class: 'code-digits', 'data-code-digits': '' }, '······'),
+        h('span', { class: 'code-copy-hint' }, icon('copy', 13)),
+      ),
+      h(
+        'div',
+        { class: 'code-progress-row' },
+        h('span', { class: 'code-progress' }, h('span', { class: 'code-progress-fill', 'data-code-fill': '' })),
+        h('span', { class: 'code-seconds', 'data-code-seconds': '' }, '--'),
+      ),
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'icon-button code-edit',
+        title: t('row.editTitle'),
+        'aria-label': t('row.editAria', { title: account.title }),
+        onclick: (event: Event) => {
+          event.stopPropagation();
+          void openEditorForAccount(account.id);
+        },
+      },
+      icon('edit', 14),
+    ),
+  );
+  return card;
+}
+
+function stopCodesTicker(): void {
+  if (codesTicker !== undefined) {
+    window.clearInterval(codesTicker);
+    codesTicker = undefined;
+  }
+  codesTickerRun += 1;
+  codesTickInFlight = false;
+}
+
+function startCodesTicker(): void {
+  stopCodesTicker();
+  if (state.view !== 'codes') return;
+  const run = codesTickerRun;
+  const tick = async (): Promise<void> => {
+    if (codesTickInFlight || state.view !== 'codes' || run !== codesTickerRun) return;
+    codesTickInFlight = true;
+    try {
+      const accountsById = new Map(state.vault.accounts.map((account) => [account.id, account]));
+      const cards = Array.from(accountListEl.querySelectorAll<HTMLElement>('.code-card'));
+      if (cards.length === 0) return;
+      const now = Date.now();
+      const epochSeconds = Math.floor(now / 1000);
+      await Promise.all(
+        cards.map(async (card) => {
+          const id = card.dataset.accountId;
+          const account = id ? accountsById.get(id) : undefined;
+          const totp = account?.totp;
+          if (!id || !totp) return;
+          const digitsEl = card.querySelector<HTMLElement>('[data-code-digits]');
+          const secondsEl = card.querySelector<HTMLElement>('[data-code-seconds]');
+          const fillEl = card.querySelector<HTMLElement>('[data-code-fill]');
+          if (!digitsEl || !secondsEl || !fillEl) return;
+          const period = totp.period;
+          const counter = Math.floor(epochSeconds / period);
+          const key = JSON.stringify([totp.secret, totp.algorithm, totp.digits, totp.period]);
+          const cached = codeSnapshots.get(id);
+          if (!cached || cached.key !== key || cached.counter !== counter) {
+            try {
+              const snapshot = await generateTotpNow(totp, now);
+              if (run !== codesTickerRun || !digitsEl.isConnected) return;
+              codeSnapshots.set(id, { key, counter: snapshot.counter, code: snapshot.code });
+              digitsEl.textContent = formatTotpCode(snapshot.code);
+            } catch {
+              if (run !== codesTickerRun || !digitsEl.isConnected) return;
+              digitsEl.textContent = t('totp.unknownConfig');
+            }
+          } else {
+            digitsEl.textContent = formatTotpCode(cached.code);
+          }
+          const elapsed = ((epochSeconds % period) + period) % period;
+          const remaining = period - elapsed;
+          secondsEl.textContent = remaining + 's';
+          fillEl.style.width = ((remaining / period) * 100).toFixed(1) + '%';
+          card.classList.toggle('low', remaining <= 5);
+        }),
+      );
+    } finally {
+      if (run === codesTickerRun) codesTickInFlight = false;
+    }
+  };
+  void tick();
+  codesTicker = window.setInterval(() => void tick(), 500);
+}
+
+function renderCodeList(previousScroll: number): void {
+  const accounts = state.vault.accounts;
+  const presetAccounts = accountsForCodePreset(accounts, state.codePreset);
+  const visible = selectCodeAccounts(accounts, currentCodeFilters());
+  visibleAccountIds = [];
+  if (visible.length === 0) {
+    const vaultHasCode = codePresetCounts(accounts).all > 0;
+    let title = t('codes.noMatchTitle');
+    let text = t('codes.noMatchText');
+    let actionLabel = t('codes.clearFilters');
+    let action: () => void = () => {
+      state.query = '';
+      searchInputEl.value = '';
+      resetCodeTraitFilters();
+      updateHeader();
+      renderList('top');
+      searchInputEl.focus();
+    };
+    if (!vaultHasCode) {
+      title = t('codes.emptyTitle');
+      text = t('codes.emptyText');
+      actionLabel = t('codes.emptyAction');
+      action = () => setFilter({ type: 'all' });
+    } else if (presetAccounts.length === 0) {
+      text = t('codes.presetEmptyText');
+      actionLabel = t('codes.viewAll');
+      action = () => setCodePreset('all');
+    }
+    accountListEl.appendChild(
+      h(
+        'div',
+        { class: 'empty-state' },
+        h('div', { class: 'empty-icon' }, icon(vaultHasCode ? 'search' : 'clock', 24)),
+        h('h2', {}, title),
+        h('p', {}, text),
+        h('div', { class: 'empty-actions' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: action }, actionLabel)),
+      ),
+    );
+    listScrollEl.scrollTop = 0;
+    updateSelectionUi();
+    return;
+  }
+  for (const account of visible) accountListEl.appendChild(buildCodeCard(account));
+  listScrollEl.scrollTop = previousScroll;
+  updateSelectionUi();
+  startCodesTicker();
+}
+
 function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
+  stopCodesTicker();
   const previousScroll = scrollBehavior === 'preserve' ? listScrollEl.scrollTop : 0;
   clear(accountListEl);
+  accountListEl.classList.toggle('code-grid', state.view === 'codes');
+  if (state.view === 'codes') {
+    renderCodeList(previousScroll);
+    return;
+  }
   const scoped = getScopedAccounts();
   const visible = applySearch(scoped);
   const accounts = state.vault.accounts;
@@ -1840,17 +2289,19 @@ function stopTotpTicker(): void {
   }
 }
 
-async function copyTotpCode(totp: TotpSecret): Promise<void> {
+async function copyTotpCode(totp: TotpSecret): Promise<boolean> {
   try {
     const snapshot = await generateTotpNow(totp);
     if (!navigator.clipboard?.writeText) throw new Error(t('errors.clipboardUnavailable'));
     await navigator.clipboard.writeText(snapshot.code);
     showToast(t('toast.copiedCode'), 'success');
+    return true;
   } catch (error) {
     showToast(
       t('toast.copyFailed', { message: error instanceof Error ? error.message : t('errors.clipboardUnavailable') }),
       'error',
     );
+    return false;
   }
 }
 
@@ -2149,7 +2600,11 @@ async function clearVault(): Promise<void> {
     return;
   }
   state.vault = createEmptyVault();
+  state.view = 'accounts';
   state.filter = { type: 'all' };
+  state.codePreset = 'all';
+  resetCodeTraitFilters();
+  codeSnapshots.clear();
   state.query = '';
   searchInputEl.value = '';
   selectedAccountIds.clear();
@@ -2561,10 +3016,10 @@ function buildShell(): void {
     class: 'input search-input',
     type: 'text',
     value: state.query,
-    placeholder: t('search.placeholder'),
+    placeholder: t(state.view === 'codes' ? 'search.placeholderCodes' : 'search.placeholder'),
     autocomplete: 'off',
     spellcheck: 'false',
-    'aria-label': t('search.aria'),
+    'aria-label': t(state.view === 'codes' ? 'search.ariaCodes' : 'search.aria'),
   }) as HTMLInputElement;
   searchClearEl = h(
     'button',
@@ -2620,6 +3075,7 @@ function buildShell(): void {
     h('button', { type: 'button', class: 'btn btn-ghost btn-sm bulk-clear', onclick: clearSelection }, t('bulk.clear')),
     bulkDeleteButton,
   );
+  codeFilterBarEl = h('div', { class: 'code-filters hidden', id: 'code-filters' });
   accountListEl = h('div', { class: 'account-list', id: 'account-list' });
   listScrollEl = h('main', { class: 'list-scroll', id: 'list-scroll' }, accountListEl);
   let scrollSaveQueued = false;
@@ -2635,7 +3091,7 @@ function buildShell(): void {
       }
     });
   });
-  const mainColumn = h('div', { class: 'main-column' }, h('div', { class: 'main-top' }, contentHeader, toolbar, bulkBarEl), listScrollEl);
+  const mainColumn = h('div', { class: 'main-column' }, h('div', { class: 'main-top' }, contentHeader, toolbar, codeFilterBarEl, bulkBarEl), listScrollEl);
 
   editorRegionEl = h('aside', { class: 'editor-region', id: 'editor-region', 'aria-label': t('editor.regionAria') });
   const editorBackdrop = h('div', { class: 'editor-backdrop', onclick: () => void attemptCloseEditor() });
@@ -2702,6 +3158,7 @@ function rerenderForLanguage(): void {
       ? document.activeElement.dataset.localePreference ?? null
       : null;
   stopTotpTicker();
+  stopCodesTicker();
   if (toastTimer !== undefined) {
     window.clearTimeout(toastTimer);
     toastTimer = undefined;

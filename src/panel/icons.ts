@@ -61,6 +61,10 @@ const ICONS: Record<string, IconShape[]> = {
     { tag: 'path', attrs: { d: 'M4 4v5h5M4 13a8 8 0 0 0 14.5 4L20 15' } },
     { tag: 'path', attrs: { d: 'M20 20v-5h-5' } },
   ],
+  clock: [
+    { tag: 'circle', attrs: { cx: 12, cy: 12, r: 9 } },
+    { tag: 'path', attrs: { d: 'M12 7v5l3.2 2' } },
+  ],
   key: [
     { tag: 'circle', attrs: { cx: 8, cy: 15, r: 4 } },
     { tag: 'path', attrs: { d: 'm11 12 8-8 2.5 2.5-1.8 1.8 1.5 1.5-2 2-1.5-1.5-2.1 2.1' } },
