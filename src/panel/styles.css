@@ -557,17 +557,6 @@ button:disabled { cursor: not-allowed; }
 
 /* Codes view */
 
-.code-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; margin-top: 9px; }
-.code-filter-group { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-.code-filter-label { margin-right: 1px; color: var(--text-3); font-size: 10px; font-weight: 700; letter-spacing: 0.03em; white-space: nowrap; }
-.code-filter-chip { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-2); font-size: 10.5px; font-weight: 600; line-height: 1; white-space: nowrap; transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease; }
-.code-filter-chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
-.code-filter-chip.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
-.code-filter-chip:disabled { opacity: 0.42; }
-.code-filter-count { color: var(--text-3); font-size: 9.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.code-filter-chip.active .code-filter-count { color: var(--accent); opacity: 0.85; }
-.code-filter-reset { margin-left: auto; min-height: 24px; padding: 1px 6px; font-size: 10.5px; color: var(--text-2); }
-
 .account-list.code-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: stretch; }
 .account-list.code-grid > .empty-state { grid-column: 1 / -1; }
 

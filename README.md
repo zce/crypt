@@ -23,23 +23,15 @@ commit messages are in English.
   surface (list, editor, dialogs, import preview, validation/toasts, empty states,
   provider names/descriptions, tooltips) plus manifest metadata and datalist
   fallback labels is localized in Simplified Chinese and English.
-- **Codes view.** A dedicated `验证码 / Codes` sidebar section pulls every live
-  TOTP code out of the vault without opening the editor: preset groups
-  **All codes**, **Manual only (no site)**, **TOTP only (no password)**, and
-  **Non-standard** (shown only when an account uses non-default
-  period/digits/algorithm). The view is a compact card grid with large
-  formatted codes, countdown bar/second and service/issuer/username labels;
-  clicking a card copies its current code (freshly generated) and shows a
-  copied state/toast, while the edit icon opens the account editor. Trait
-  filters for period (30s / 60s / other), digits (6 / 7 / 8) and algorithm
-  (SHA1 / SHA256 / SHA512) combine with the preset and search, show faceted
-  counts, disable empty options, and offer `清除筛选 / Clear filters`. Codes
-  are computed locally from the existing `totp` fields; no schema change or
-  extra permission.
-- **Accounts-first storage (schema v3).** `Vault { schemaVersion: 3, accounts: [] }`
-  with `Account { id, title, username, password, totp?, urls[], notes?, tags? }`.
-  No stored Site/hosts/email/FillPolicy/import provenance. `urls[]` is the sole
-  source of host scope and derived grouping.
+- **Codes view.** A single flat `验证码 / Codes` sidebar item sits beside
+  `所有账号` / `All accounts` and shows the live TOTP count. Clicking it opens
+  one simple panel with a compact card grid of every account that has TOTP:
+  title, service/issuer pill, username, large formatted code, countdown
+  bar/seconds and copy/edit actions. Clicking a card copies a freshly generated
+  code and shows copied feedback; the edit icon opens the account editor while
+  keeping the Codes panel underneath. The existing search filters codes by
+  title, username, issuer, site, notes or tags. There are no preset groups,
+  filter bars, schema changes or extra permissions.
 - **Three providers:**
   - **Crypt 备份** — lossless `crypt-backup` v1 JSON envelope (export and import;
     also accepts raw Vault v3 JSON).
@@ -147,23 +139,21 @@ is committed.
   survives clear-vault. Manifest description/action title use `_locales`
   (browser UI language); multi-match autofill datalist fallback labels follow the
   resolved preference returned by the worker.
-- **Sidebar:** all accounts count; a Codes section with preset groups (All codes,
-  Manual only (no site), TOTP only (no password), and Non-standard when present)
-  and live counts; derived site groups (registrable domain of the first parseable
-  URL; ungrouped accounts last, shown as `无站点` / `No site`); tags with counts.
-  Search covers title, username, URLs/hosts, notes and tags; passwords are never
-  searchable or rendered in the list.
+- **Sidebar:** `所有账号` / `All accounts` and `验证码` / `Codes` are flat
+  top-level items with live counts; below them are derived site groups
+  (registrable domain of the first parseable URL; ungrouped accounts last, shown
+  as `无站点` / `No site`) and tags with counts. Search covers title, username,
+  URLs/hosts, notes and tags; passwords are never searchable or rendered in the
+  list.
 - **Scrolling and batch operations:** the list and sidebar nav preserve their scroll positions across in-panel re-renders (delete/edit/import/sidebar filter clicks) and across a full page reload (stored per tab in `sessionStorage`); changing filter/search resets scroll to top. Every row has a selection checkbox, and the toolbar offers `全选` for the current filtered/searched list. Selecting any row shows a contextual bar (`已选 N 个账号` / `取消选择` / `批量删除`); batch delete confirms with the exact count, removes the selected accounts from IndexedDB, clears selection and keeps the scroll position. Clicking a checkbox never opens the editor.
 - **Clear vault (double confirmation):** the sidebar footer has a `清空保险库` button (disabled when empty). It asks twice (summary with account count, then a final irreversible-action confirmation), clears IndexedDB and returns the panel to the empty state; useful for debugging/resetting.
-- **Codes view:** click a Codes preset to show live TOTP cards. Each card shows
-  title, service/issuer pill, username, large split digits, countdown progress
-  and seconds. Click the card to copy a fresh code; click the edit icon to open
-  the account editor without leaving the Codes view. Trait filter chips
-  (period/digits/algorithm) and search work together; zero-count options are
-  disabled, active chips are highlighted, and the reset action clears all trait
-  filters. Empty states distinguish no codes in the vault, an empty preset, and
-  no matching filters/search. Codes view hides selection checkboxes and bulk
-  delete controls.
+- **Codes view:** click `验证码 / Codes` in the sidebar to open one simple
+  live-code panel. Each card shows title, service/issuer pill, username, large
+  split digits, countdown progress and seconds. Click the card to copy a fresh
+  code; click the edit icon to open the account editor without leaving the Codes
+  panel. The normal search box filters codes by title, username, issuer, site,
+  notes or tags. Empty states cover no TOTP accounts in the vault and no search
+  matches. Codes view hides row checkboxes, select-all and bulk delete.
 - **Editor drawer:** create, edit and delete accounts: title, username, password
   (masked by default with reveal toggle), ordered URLs with live derived
   site/host preview (switch the URL section between per-row inputs and a
@@ -384,7 +374,7 @@ crypt/
 │   ├── content/autofill.ts      # silent autofill + native datalist suggestions
 │   ├── core/
 │   │   ├── i18n.ts              # zh/en dictionaries, browser-language resolution, t()
-│   │   ├── codes.ts             # TOTP preset counts, trait/search filters, sorting
+│   │   ├── codes.ts             # live-code count, search matching and sorting
 │   │   ├── schema.ts            # Vault v3 types, validation, derived scope/grouping
 │   │   ├── model.ts             # TOTP types shared with totp.ts
 │   │   ├── csv.ts, totp.ts      # RFC 4180 CSV, Base32/otpauth/TOTP + toOtpAuthUri
@@ -404,7 +394,7 @@ crypt/
 
 ```bash
 npm test
-# 12 test files, 133 tests, all passing (no browser required)
+# 12 test files, 131 tests, all passing (no browser required)
 ```
 
 - `tests/providers.test.ts`: registry/detection; Apple, Chrome and Crypt
@@ -422,8 +412,8 @@ npm test
 - `tests/manager-qr.test.ts`: offline QR encoder + jsQR image decoding
   (versions up to 40, UTF-8, capacity limit, otpauth round-trip, inverted/blank
   pixels).
-- `tests/codes.test.ts`: Code presets/counts, manual/TOTP-only/non-standard
-  classification, trait combinations, faceted tallies and code search/sorting.
+- `tests/codes.test.ts`: live-code counting, TOTP-only selection, search
+  matching and deterministic title/issuer/username sorting.
 - `tests/i18n.test.ts`: browser-language resolution (zh-*/en), runtime
   dictionary switching, interpolation/plurals, localized provider/export names,
   parser/planner diagnostics and dynamic TOTP error messages.
@@ -466,19 +456,18 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   first/second dialog keeps data; confirming both clears the vault record,
   resets UI to empty state, preserves language preference and disables the clear
   button), zero page errors and zero external requests.
-- **Codes view — 24 browser checks passed:** seeded synthetic vault (5 TOTP
-  accounts with SHA1/6/30, SHA256/8/60 and SHA512/7/45 plus one no-code
-  account): sidebar preset counts (All codes 5, Manual only 1, TOTP only 1,
-  Non-standard 2); All codes card grid with live split codes/countdowns and
-  card title/issuer/username; independent TOTP verification for all three
-  algorithms; click-copy captures the fresh code, shows copied state and toast;
-  edit icon opens the editor while preserving the Codes view; preset filtering
-  for manual/TOTP-only/non-standard; faceted trait filters (60s → digits 8 and
-  algorithm SHA256, custom period → 7 digits), disabled zero options, active
-  chips and reset; code search by title/tag with showing count; empty search
-  state and Clear filters; live Chinese switch for sidebar presets, filters,
-  chips and placeholder; return to All accounts restoring list/search/selection;
-  zero page errors and zero external requests.
+- **Codes view — 17 browser checks passed:** seeded synthetic vault (5 TOTP
+  accounts across SHA1/6/30, SHA256/8/60 and SHA512/7/45 plus one no-code
+  account): sidebar shows exactly two flat top-level items (`All accounts 6`,
+  `Codes 5`) with no Codes heading, preset buttons or filter bar; Codes opens
+  one simple card grid with live split codes/countdowns, title/service/username
+  and no bulk controls; displayed codes match independent TOTP calculations;
+  card click copies a fresh code with copied state/toast; edit icon opens the
+  editor while preserving Codes underneath; search filters by title/tag, shows
+  `Showing 1 / 5 codes`, and no-match state offers Clear search; Chinese switch
+  localizes the flat Codes nav item and panel; All accounts restores list and
+  selection controls; zero-code vault shows Codes 0 and a No codes yet empty
+  state; zero page errors and zero external requests.
 - **Scroll and batch flow — 16 browser checks passed:** with 40 seeded accounts in a
   short viewport, row columns align with the new checkbox column; deleting a row
   keeps `scrollTop` (620 → 620); a full page reload restores the saved scroll

@@ -11,23 +11,7 @@ import type { LocalePreference, MessageKey, Vars } from '../core/i18n';
 import type { Account, TotpSecret, Vault } from '../core/schema';
 import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri, parseTotpValue, toOtpAuthUri } from '../core/totp';
 import { buildImportPreview } from '../core/import/planner';
-import {
-  accountsForCodePreset,
-  codePresetCounts,
-  matchesCodeAlgorithm,
-  matchesCodeDigits,
-  matchesCodePeriod,
-  matchesCodeQuery,
-  selectCodeAccounts,
-  tallyCodeTraits,
-} from '../core/codes';
-import type {
-  CodeAlgorithmFilter,
-  CodeDigitsFilter,
-  CodeFilters,
-  CodePeriodFilter,
-  CodePreset,
-} from '../core/codes';
+import { countCodeAccounts, selectCodeAccounts } from '../core/codes';
 import type { ImportPreview } from '../core/import/planner';
 import { EXPORT_FORMATS, PROVIDERS, autoDetectProvider, getExportFormat } from '../core/providers';
 import type { ProviderId, VaultProvider } from '../core/providers';
@@ -117,22 +101,11 @@ interface AppState {
   vault: Vault;
   view: 'accounts' | 'codes';
   filter: Filter;
-  codePreset: CodePreset;
-  codePeriod: CodePeriodFilter;
-  codeDigits: CodeDigitsFilter;
-  codeAlgorithm: CodeAlgorithmFilter;
   query: string;
   editor: EditorState | null;
   sidebarOpen: boolean;
   exportMenuOpen: boolean;
 }
-
-const CODE_PRESET_TITLE_KEYS: Record<CodePreset, MessageKey> = {
-  all: 'codes.preset.all',
-  manual: 'codes.preset.manual',
-  totpOnly: 'codes.preset.totpOnly',
-  nonStandard: 'codes.preset.nonStandard',
-};
 
 interface DialogOptions {
   title: string;
@@ -159,7 +132,6 @@ let selectAllCheckboxEl: HTMLInputElement;
 let bulkBarEl: HTMLElement;
 let bulkCountEl: HTMLElement;
 let bulkDeleteButton: HTMLButtonElement;
-let codeFilterBarEl: HTMLElement;
 let editorRegionEl: HTMLElement;
 let exportWrapEl: HTMLElement;
 let exportMenuEl: HTMLElement;
@@ -186,10 +158,6 @@ const state: AppState = {
   vault: createEmptyVault(),
   view: 'accounts',
   filter: { type: 'all' },
-  codePreset: 'all',
-  codePeriod: 'all',
-  codeDigits: 'all',
-  codeAlgorithm: 'all',
   query: '',
   editor: null,
   sidebarOpen: false,
@@ -394,35 +362,15 @@ function setFilter(filter: Filter): void {
   renderList('top');
 }
 
-function setCodePreset(preset: CodePreset): void {
+function showCodesView(): void {
   state.view = 'codes';
   state.filter = { type: 'all' };
-  state.codePreset = preset;
-  state.codePeriod = 'all';
-  state.codeDigits = 'all';
-  state.codeAlgorithm = 'all';
   selectedAccountIds.clear();
   setSidebarOpen(false);
   closeExportMenu();
   renderSidebar();
   updateHeader();
   renderList('top');
-}
-
-function resetCodeTraitFilters(): void {
-  state.codePeriod = 'all';
-  state.codeDigits = 'all';
-  state.codeAlgorithm = 'all';
-}
-
-function currentCodeFilters(): CodeFilters {
-  return {
-    preset: state.codePreset,
-    period: state.codePeriod,
-    digits: state.codeDigits,
-    algorithm: state.codeAlgorithm,
-    query: state.query,
-  };
 }
 
 function normalizeFilter(): void {
@@ -433,9 +381,6 @@ function normalizeFilter(): void {
   } else if (filter.type === 'tag') {
     const exists = state.vault.accounts.some((account) => account.tags?.includes(filter.tag));
     if (!exists) state.filter = { type: 'all' };
-  }
-  if (state.view === 'codes' && state.codePreset === 'nonStandard' && codePresetCounts(state.vault.accounts).nonStandard === 0) {
-    state.codePreset = 'all';
   }
 }
 
@@ -480,18 +425,14 @@ function updateHeader(): void {
   searchInputEl.placeholder = t(state.view === 'codes' ? 'search.placeholderCodes' : 'search.placeholder');
   searchInputEl.setAttribute('aria-label', t(state.view === 'codes' ? 'search.ariaCodes' : 'search.aria'));
   if (state.view === 'codes') {
-    const presetAccounts = accountsForCodePreset(accounts, state.codePreset);
-    const visible = selectCodeAccounts(accounts, currentCodeFilters());
-    const hasTraitFilter =
-      state.codePeriod !== 'all' || state.codeDigits !== 'all' || state.codeAlgorithm !== 'all';
-    titleEl.textContent = t(CODE_PRESET_TITLE_KEYS[state.codePreset]);
-    subtitleEl.textContent = plural('count.code.one', 'count.code.many', presetAccounts.length);
-    resultCountEl.textContent =
-      state.query.trim() !== '' || hasTraitFilter
-        ? t('codes.showing', { visible: visible.length, total: presetAccounts.length })
-        : plural('count.code.one', 'count.code.many', presetAccounts.length);
+    const total = countCodeAccounts(accounts);
+    const visible = selectCodeAccounts(accounts, state.query);
+    titleEl.textContent = t('codes.heading');
+    subtitleEl.textContent = plural('count.code.one', 'count.code.many', total);
+    resultCountEl.textContent = state.query.trim() !== ''
+      ? t('codes.showing', { visible: visible.length, accounts: plural('count.code.one', 'count.code.many', total) })
+      : plural('count.code.one', 'count.code.many', total);
     searchClearEl.classList.toggle('hidden', state.query === '');
-    renderCodeFilters();
     return;
   }
 
@@ -515,142 +456,6 @@ function updateHeader(): void {
     ? t('result.showing', { visible: visible.length, accounts: plural('count.account.one', 'count.account.many', scoped.length) })
     : plural('count.account.one', 'count.account.many', scoped.length);
   searchClearEl.classList.toggle('hidden', state.query === '');
-  renderCodeFilters();
-}
-
-function renderCodeFilters(): void {
-  if (!codeFilterBarEl) return;
-  clear(codeFilterBarEl);
-  if (state.view !== 'codes') {
-    codeFilterBarEl.classList.add('hidden');
-    return;
-  }
-  codeFilterBarEl.classList.remove('hidden');
-  const presetAccounts = accountsForCodePreset(state.vault.accounts, state.codePreset);
-  if (presetAccounts.length === 0) {
-    codeFilterBarEl.classList.add('hidden');
-    return;
-  }
-  const query = state.query.trim();
-  const searchScoped = query ? presetAccounts.filter((account) => matchesCodeQuery(account, query)) : presetAccounts;
-  const periodCounts = tallyCodeTraits(
-    searchScoped.filter((account) => matchesCodeDigits(account, state.codeDigits) && matchesCodeAlgorithm(account, state.codeAlgorithm)),
-  ).period;
-  const digitsCounts = tallyCodeTraits(
-    searchScoped.filter((account) => matchesCodePeriod(account, state.codePeriod) && matchesCodeAlgorithm(account, state.codeAlgorithm)),
-  ).digits;
-  const algorithmCounts = tallyCodeTraits(
-    searchScoped.filter((account) => matchesCodePeriod(account, state.codePeriod) && matchesCodeDigits(account, state.codeDigits)),
-  ).algorithm;
-  const refresh = (): void => {
-    updateHeader();
-    renderList('top');
-  };
-
-  const appendGroup = (
-    groupKey: 'period' | 'digits' | 'algorithm',
-    labelKey: MessageKey,
-    options: Array<{ value: string; label: string; count: number; active: boolean; onClick: () => void }>,
-  ): void => {
-    const groupEl = h('div', { class: 'code-filter-group', role: 'group', 'aria-label': t(labelKey) });
-    groupEl.appendChild(h('span', { class: 'code-filter-label' }, t(labelKey)));
-    for (const option of options) {
-      const disabled = option.count === 0 && !option.active;
-      groupEl.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'code-filter-chip' + (option.active ? ' active' : ''),
-            dataset: { codeFilter: groupKey, codeValue: option.value },
-            'aria-pressed': option.active ? 'true' : 'false',
-            disabled,
-            onclick: option.onClick,
-          },
-          option.label,
-          h('span', { class: 'code-filter-count' }, String(option.count)),
-        ),
-      );
-    }
-    codeFilterBarEl.appendChild(groupEl);
-  };
-
-  const periodOptions: Array<{ value: CodePeriodFilter; label: string }> = [
-    { value: 'all', label: t('codes.filterAll') },
-    { value: '30', label: t('codes.periodSeconds', { seconds: 30 }) },
-    { value: '60', label: t('codes.periodSeconds', { seconds: 60 }) },
-    { value: 'custom', label: t('codes.filterCustom') },
-  ];
-  appendGroup(
-    'period',
-    'codes.filterPeriod',
-    periodOptions.map((option) => ({
-      ...option,
-      count: periodCounts[option.value],
-      active: state.codePeriod === option.value,
-      onClick: () => {
-        state.codePeriod = option.value;
-        refresh();
-      },
-    })),
-  );
-
-  const digitsOptions: Array<{ value: CodeDigitsFilter; label: string }> = [
-    { value: 'all', label: t('codes.filterAll') },
-    { value: '6', label: t('editor.totpDigitsOption', { count: 6 }) },
-    { value: '7', label: t('editor.totpDigitsOption', { count: 7 }) },
-    { value: '8', label: t('editor.totpDigitsOption', { count: 8 }) },
-  ];
-  appendGroup(
-    'digits',
-    'codes.filterDigits',
-    digitsOptions.map((option) => ({
-      ...option,
-      count: digitsCounts[option.value],
-      active: state.codeDigits === option.value,
-      onClick: () => {
-        state.codeDigits = option.value;
-        refresh();
-      },
-    })),
-  );
-
-  const algorithmOptions: Array<{ value: CodeAlgorithmFilter; label: string }> = [
-    { value: 'all', label: t('codes.filterAll') },
-    { value: 'SHA1', label: 'SHA1' },
-    { value: 'SHA256', label: 'SHA256' },
-    { value: 'SHA512', label: 'SHA512' },
-  ];
-  appendGroup(
-    'algorithm',
-    'codes.filterAlgorithm',
-    algorithmOptions.map((option) => ({
-      ...option,
-      count: algorithmCounts[option.value],
-      active: state.codeAlgorithm === option.value,
-      onClick: () => {
-        state.codeAlgorithm = option.value;
-        refresh();
-      },
-    })),
-  );
-
-  if (state.codePeriod !== 'all' || state.codeDigits !== 'all' || state.codeAlgorithm !== 'all') {
-    codeFilterBarEl.appendChild(
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn btn-ghost btn-sm code-filter-reset',
-          onclick: () => {
-            resetCodeTraitFilters();
-            refresh();
-          },
-        },
-        t('codes.clearFilters'),
-      ),
-    );
-  }
 }
 
 function renderSidebar(): void {
@@ -684,33 +489,19 @@ function renderSidebar(): void {
   );
   nav.appendChild(allItem);
 
-  const codeCounts = codePresetCounts(accounts);
-  nav.appendChild(h('div', { class: 'nav-heading' }, t('codes.heading')));
-  const codePresets: Array<{ preset: CodePreset; count: number }> = [
-    { preset: 'all', count: codeCounts.all },
-    { preset: 'manual', count: codeCounts.manual },
-    { preset: 'totpOnly', count: codeCounts.totpOnly },
-    ...(codeCounts.nonStandard > 0 ? [{ preset: 'nonStandard' as const, count: codeCounts.nonStandard }] : []),
-  ];
-  for (const entry of codePresets) {
-    const active = state.view === 'codes' && state.codePreset === entry.preset;
-    const label = t(CODE_PRESET_TITLE_KEYS[entry.preset]);
-    nav.appendChild(
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'nav-item nav-sub' + (active ? ' active' : ''),
-          dataset: { codePreset: entry.preset },
-          title: label,
-          onclick: () => setCodePreset(entry.preset),
-        },
-        h('span', { class: 'nav-icon' }, icon('clock', 14)),
-        h('span', { class: 'nav-label' }, label),
-        h('span', { class: 'nav-count' }, String(entry.count)),
-      ),
-    );
-  }
+  const codesItem = h(
+    'button',
+    {
+      type: 'button',
+      class: 'nav-item' + (state.view === 'codes' ? ' active' : ''),
+      dataset: { codeView: 'true' },
+      onclick: () => showCodesView(),
+    },
+    h('span', { class: 'nav-icon' }, icon('clock', 16)),
+    h('span', { class: 'nav-label' }, t('codes.heading')),
+    h('span', { class: 'nav-count' }, String(countCodeAccounts(accounts))),
+  );
+  nav.appendChild(codesItem);
 
   nav.appendChild(h('div', { class: 'nav-heading' }, t('sidebar.sites')));
   if (groups.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, t('sidebar.noSites')));
@@ -1189,40 +980,36 @@ function startCodesTicker(): void {
 
 function renderCodeList(previousScroll: number): void {
   const accounts = state.vault.accounts;
-  const presetAccounts = accountsForCodePreset(accounts, state.codePreset);
-  const visible = selectCodeAccounts(accounts, currentCodeFilters());
+  const total = countCodeAccounts(accounts);
+  const visible = selectCodeAccounts(accounts, state.query);
   visibleAccountIds = [];
   if (visible.length === 0) {
-    const vaultHasCode = codePresetCounts(accounts).all > 0;
     let title = t('codes.noMatchTitle');
-    let text = t('codes.noMatchText');
-    let actionLabel = t('codes.clearFilters');
+    let text = t('codes.noMatchText', { query: state.query.trim() });
+    let actionLabel = t('empty.clearSearch');
     let action: () => void = () => {
       state.query = '';
       searchInputEl.value = '';
-      resetCodeTraitFilters();
       updateHeader();
       renderList('top');
       searchInputEl.focus();
     };
-    if (!vaultHasCode) {
+    let actionClass = 'btn btn-secondary';
+    if (total === 0) {
       title = t('codes.emptyTitle');
       text = t('codes.emptyText');
       actionLabel = t('codes.emptyAction');
       action = () => setFilter({ type: 'all' });
-    } else if (presetAccounts.length === 0) {
-      text = t('codes.presetEmptyText');
-      actionLabel = t('codes.viewAll');
-      action = () => setCodePreset('all');
+      actionClass = 'btn btn-primary';
     }
     accountListEl.appendChild(
       h(
         'div',
         { class: 'empty-state' },
-        h('div', { class: 'empty-icon' }, icon(vaultHasCode ? 'search' : 'clock', 24)),
+        h('div', { class: 'empty-icon' }, icon(total === 0 ? 'clock' : 'search', 24)),
         h('h2', {}, title),
         h('p', {}, text),
-        h('div', { class: 'empty-actions' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: action }, actionLabel)),
+        h('div', { class: 'empty-actions' }, h('button', { type: 'button', class: actionClass, onclick: action }, actionLabel)),
       ),
     );
     listScrollEl.scrollTop = 0;
@@ -2602,8 +2389,6 @@ async function clearVault(): Promise<void> {
   state.vault = createEmptyVault();
   state.view = 'accounts';
   state.filter = { type: 'all' };
-  state.codePreset = 'all';
-  resetCodeTraitFilters();
   codeSnapshots.clear();
   state.query = '';
   searchInputEl.value = '';
@@ -3075,7 +2860,6 @@ function buildShell(): void {
     h('button', { type: 'button', class: 'btn btn-ghost btn-sm bulk-clear', onclick: clearSelection }, t('bulk.clear')),
     bulkDeleteButton,
   );
-  codeFilterBarEl = h('div', { class: 'code-filters hidden', id: 'code-filters' });
   accountListEl = h('div', { class: 'account-list', id: 'account-list' });
   listScrollEl = h('main', { class: 'list-scroll', id: 'list-scroll' }, accountListEl);
   let scrollSaveQueued = false;
@@ -3091,7 +2875,7 @@ function buildShell(): void {
       }
     });
   });
-  const mainColumn = h('div', { class: 'main-column' }, h('div', { class: 'main-top' }, contentHeader, toolbar, codeFilterBarEl, bulkBarEl), listScrollEl);
+  const mainColumn = h('div', { class: 'main-column' }, h('div', { class: 'main-top' }, contentHeader, toolbar, bulkBarEl), listScrollEl);
 
   editorRegionEl = h('aside', { class: 'editor-region', id: 'editor-region', 'aria-label': t('editor.regionAria') });
   const editorBackdrop = h('div', { class: 'editor-backdrop', onclick: () => void attemptCloseEditor() });
