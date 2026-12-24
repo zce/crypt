@@ -346,7 +346,7 @@ crypt/
 
 ```bash
 npm test
-# 10 test files, 124 tests, all passing (no browser required)
+# 10 test files, 125 tests, all passing (no browser required)
 ```
 
 - `tests/providers.test.ts`: registry/detection; Apple, Chrome and Crypt
