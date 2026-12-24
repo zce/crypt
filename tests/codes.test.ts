@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { countCodeAccounts, matchesCodeQuery, selectCodeAccounts, titleConveysService } from '../src/core/codes';
+import {
+  countCodeAccounts,
+  incrementCodeUsage,
+  matchesCodeQuery,
+  selectCodeAccounts,
+  titleConveysService,
+} from '../src/core/codes';
 import type { Account, TotpSecret } from '../src/core/schema';
 
 const sha1: TotpSecret = { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 };
@@ -19,6 +25,20 @@ describe('code selection', () => {
     expect(countCodeAccounts(accounts)).toBe(5);
     expect(selectCodeAccounts(accounts, '').map((a) => a.id)).toEqual(['alpha', 'aws', 'manual', 'only', 'zeta']);
     expect(countCodeAccounts([])).toBe(0);
+  });
+
+  it('sorts by copy count, then recency, then title order and increments usage immutably', () => {
+    const usage = incrementCodeUsage(
+      incrementCodeUsage({ zeta: { count: 1, lastCopiedAt: 100 }, alpha: { count: 1, lastCopiedAt: 300 } }, 'zeta', 400),
+      'manual',
+      500,
+    );
+    expect(usage.zeta).toEqual({ count: 2, lastCopiedAt: 400 });
+    expect(usage.manual).toEqual({ count: 1, lastCopiedAt: 500 });
+    expect(usage.alpha).toEqual({ count: 1, lastCopiedAt: 300 });
+    expect(Object.keys(usage).length).toBe(3);
+    expect(selectCodeAccounts(accounts, '', usage).map((a) => a.id)).toEqual(['zeta', 'manual', 'alpha', 'aws', 'only']);
+    expect(selectCodeAccounts(accounts, '', {})).toEqual(selectCodeAccounts(accounts, ''));
   });
 
   it('hides issuer badges when the title already conveys the service', () => {

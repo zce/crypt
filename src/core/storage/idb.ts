@@ -1,5 +1,6 @@
 import { t } from '../i18n';
 import type { LocalePreference } from '../i18n';
+import type { CodeUsageMap } from '../codes';
 import { createEmptyVault, validateVault } from '../schema';
 import type { Vault } from '../schema';
 import { migrateLegacyPayload } from './legacy';
@@ -9,13 +10,15 @@ import { migrateLegacyPayload } from './legacy';
  * encrypted database ("crypt") is intentionally not read. The 0.2.x flat
  * payload (schemaVersion 1) is migrated once to schema v3 on first read.
  * The same object store keeps a small `preferences` record (UI language) so
- * the background worker can honor a manual switch before serving autofill UI.
+ * the background worker can honor a manual switch before serving autofill UI,
+ * plus a local `codeUsage` record for copy-frequency ordering in Codes view.
  */
 export const LOCAL_DB_NAME = 'crypt-local';
 export const LOCAL_DB_VERSION = 1;
 export const LOCAL_STORE_NAME = 'vault';
 export const LOCAL_RECORD_KEY = 'data';
 export const LOCAL_PREFS_KEY = 'preferences';
+export const LOCAL_CODE_USAGE_KEY = 'codeUsage';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -104,7 +107,7 @@ export async function writeStoredVault(vault: Vault): Promise<void> {
   }
 }
 
-/** Deletes only the vault record; UI preferences live in the same store and are preserved. */
+/** Deletes the vault record and local copy usage; UI language preference is preserved. */
 export async function clearStoredVault(): Promise<void> {
   const db = await openDatabase();
   try {
@@ -113,7 +116,9 @@ export async function clearStoredVault(): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error(t('core.storage.clear_failed')));
       tx.onabort = () => reject(tx.error ?? new Error(t('core.storage.clear_failed')));
-      tx.objectStore(LOCAL_STORE_NAME).delete(LOCAL_RECORD_KEY);
+      const store = tx.objectStore(LOCAL_STORE_NAME);
+      store.delete(LOCAL_RECORD_KEY);
+      store.delete(LOCAL_CODE_USAGE_KEY);
     });
   } finally {
     db.close();
@@ -154,6 +159,52 @@ export async function writeStoredLocalePreference(preference: LocalePreference):
       tx.onerror = () => reject(tx.error ?? new Error(t('core.storage.write_failed')));
       tx.onabort = () => reject(tx.error ?? new Error(t('core.storage.write_aborted')));
       tx.objectStore(LOCAL_STORE_NAME).put({ locale: preference }, LOCAL_PREFS_KEY);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function parseCodeUsage(raw: unknown): CodeUsageMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: CodeUsageMap = {};
+  for (const [accountId, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!accountId || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const count = (entry as { count?: unknown }).count;
+    const lastCopiedAt = (entry as { lastCopiedAt?: unknown }).lastCopiedAt;
+    if (typeof count !== 'number' || !Number.isFinite(count) || count < 1) continue;
+    if (typeof lastCopiedAt !== 'number' || !Number.isFinite(lastCopiedAt) || lastCopiedAt < 0) continue;
+    result[accountId] = { count: Math.floor(count), lastCopiedAt: Math.floor(lastCopiedAt) };
+  }
+  return result;
+}
+
+/** Reads local copy statistics used for Codes ordering; invalid/missing data yields an empty map. */
+export async function readStoredCodeUsage(): Promise<CodeUsageMap> {
+  const db = await openDatabase();
+  try {
+    const raw = await new Promise<unknown>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_STORE_NAME, 'readonly');
+      const request = tx.objectStore(LOCAL_STORE_NAME).get(LOCAL_CODE_USAGE_KEY);
+      request.onsuccess = () => resolve(request.result ?? null);
+      request.onerror = () => reject(request.error ?? new Error(t('core.storage.read_failed')));
+      tx.onabort = () => reject(tx.error ?? new Error(t('core.storage.read_failed')));
+    });
+    return parseCodeUsage(raw);
+  } finally {
+    db.close();
+  }
+}
+
+export async function writeStoredCodeUsage(usage: CodeUsageMap): Promise<void> {
+  const db = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_STORE_NAME, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error(t('core.storage.write_failed')));
+      tx.onabort = () => reject(tx.error ?? new Error(t('core.storage.write_aborted')));
+      tx.objectStore(LOCAL_STORE_NAME).put(usage, LOCAL_CODE_USAGE_KEY);
     });
   } finally {
     db.close();

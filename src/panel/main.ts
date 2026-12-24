@@ -11,14 +11,17 @@ import type { LocalePreference, MessageKey, Vars } from '../core/i18n';
 import type { Account, TotpSecret, Vault } from '../core/schema';
 import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri, parseTotpValue, toOtpAuthUri } from '../core/totp';
 import { buildImportPreview } from '../core/import/planner';
-import { countCodeAccounts, selectCodeAccounts, titleConveysService } from '../core/codes';
+import { countCodeAccounts, incrementCodeUsage, selectCodeAccounts, titleConveysService } from '../core/codes';
+import type { CodeUsageMap } from '../core/codes';
 import type { ImportPreview } from '../core/import/planner';
 import { EXPORT_FORMATS, PROVIDERS, autoDetectProvider, getExportFormat } from '../core/providers';
 import type { ProviderId, VaultProvider } from '../core/providers';
 import {
   clearStoredVault,
+  readStoredCodeUsage,
   readStoredLocalePreference,
   readStoredVault,
+  writeStoredCodeUsage,
   writeStoredLocalePreference,
   writeStoredVault,
 } from '../core/storage/idb';
@@ -144,6 +147,8 @@ let codesTicker: number | undefined;
 let codesTickerRun = 0;
 let codesTickInFlight = false;
 let codeUnifiedPeriod: number | null = null;
+let codeUsage: CodeUsageMap = {};
+let codeUsageWrite: Promise<void> = Promise.resolve();
 let localePreference: LocalePreference = 'auto';
 
 const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
@@ -428,7 +433,7 @@ function updateHeader(): void {
   searchInputEl.setAttribute('aria-label', t(state.view === 'codes' ? 'search.ariaCodes' : 'search.aria'));
   if (state.view === 'codes') {
     const total = countCodeAccounts(accounts);
-    const visible = selectCodeAccounts(accounts, state.query);
+    const visible = selectCodeAccounts(accounts, state.query, codeUsage);
     titleEl.textContent = t('codes.heading');
     subtitleEl.textContent = plural('count.code.one', 'count.code.many', total);
     resultCountEl.textContent = state.query.trim() !== ''
@@ -863,7 +868,7 @@ function buildCodeCard(account: Account, showTiming: boolean): HTMLElement {
         title: t('editor.copyCodeTitle'),
         'aria-label': t('codes.copyAria', { title: account.title }),
         onclick: () => {
-          void copyTotpCode(totp).then((copied) => {
+          void copyTotpCode(totp, account.id).then((copied) => {
             if (!copied) return;
             card.classList.add('copied');
             window.setTimeout(() => card.classList.remove('copied'), 650);
@@ -995,7 +1000,7 @@ function startCodesTicker(): void {
 function renderCodeList(previousScroll: number): void {
   const accounts = state.vault.accounts;
   const total = countCodeAccounts(accounts);
-  const visible = selectCodeAccounts(accounts, state.query);
+  const visible = selectCodeAccounts(accounts, state.query, codeUsage);
   visibleAccountIds = [];
   codeUnifiedPeriod = null;
   codeCountdownEl?.classList.add('hidden');
@@ -1648,7 +1653,10 @@ function renderEditor(): void {
             title: t('editor.copyCodeTitle'),
             onclick: () => {
               try {
-                void copyTotpCode(draftTotpConfig(draft));
+                void copyTotpCode(
+                  draftTotpConfig(draft),
+                  editor.mode === 'edit' && editor.accountId ? editor.accountId : undefined,
+                );
               } catch {
                 showToast(t('toast.totpIncomplete'), 'error');
               }
@@ -2105,11 +2113,35 @@ function stopTotpTicker(): void {
   }
 }
 
-async function copyTotpCode(totp: TotpSecret): Promise<boolean> {
+function reorderCodeCards(): void {
+  if (state.view !== 'codes') return;
+  const visible = selectCodeAccounts(state.vault.accounts, state.query, codeUsage);
+  const cards = new Map(
+    Array.from(accountListEl.querySelectorAll<HTMLElement>('.code-card')).map((card) => [card.dataset.accountId, card]),
+  );
+  if (visible.length !== cards.size || visible.some((account) => !cards.has(account.id))) return;
+  for (const account of visible) {
+    const card = cards.get(account.id);
+    if (card) accountListEl.appendChild(card);
+  }
+}
+
+function recordCodeCopy(accountId: string): void {
+  codeUsage = incrementCodeUsage(codeUsage, accountId);
+  const snapshot = codeUsage;
+  codeUsageWrite = codeUsageWrite
+    .catch(() => undefined)
+    .then(() => writeStoredCodeUsage(snapshot))
+    .catch(() => undefined);
+  reorderCodeCards();
+}
+
+async function copyTotpCode(totp: TotpSecret, accountId?: string): Promise<boolean> {
   try {
     const snapshot = await generateTotpNow(totp);
     if (!navigator.clipboard?.writeText) throw new Error(t('errors.clipboardUnavailable'));
     await navigator.clipboard.writeText(snapshot.code);
+    if (accountId) recordCodeCopy(accountId);
     showToast(t('toast.copiedCode'), 'success');
     return true;
   } catch (error) {
@@ -2409,9 +2441,13 @@ async function clearVault(): Promise<void> {
     danger: true,
   });
   if (!second) return;
+  const previousUsage = codeUsage;
+  codeUsage = {};
+  codeUsageWrite = codeUsageWrite.catch(() => undefined).then(() => clearStoredVault());
   try {
-    await clearStoredVault();
+    await codeUsageWrite;
   } catch (error) {
+    codeUsage = previousUsage;
     showToast(t('toast.clearFailed', { message: error instanceof Error ? error.message : t('errors.cannotClearVault') }), 'error');
     return;
   }
@@ -3030,7 +3066,14 @@ async function init(): Promise<void> {
   } catch {
     storedPreference = 'auto';
   }
+  let storedUsage: CodeUsageMap = {};
+  try {
+    storedUsage = await readStoredCodeUsage();
+  } catch {
+    storedUsage = {};
+  }
   localePreference = storedPreference;
+  codeUsage = storedUsage;
   applyLocale(resolveLocale(localePreference, detectBrowserLanguage()));
   buildShell();
   installGlobalListeners();

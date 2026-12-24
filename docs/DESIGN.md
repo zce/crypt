@@ -47,7 +47,8 @@ conflict fields. Storage is plaintext in IndexedDB `crypt-local`; a legacy
 0.2.x payload (`schemaVersion: 1, items`) is migrated once on read. The same
 `vault` object store holds a small `preferences` record (`{ locale }` for the
 UI language) so the background worker can read it without adding the `storage`
-permission; clear-vault deletes only the `data` record.
+permission, plus a local `codeUsage` record for Codes copy statistics;
+clear-vault deletes `data` and `codeUsage` while preserving language.
 
 ## 3. Derived host scope and grouping
 
@@ -158,10 +159,17 @@ the vault record (language preference is preserved).
 `Codes` is a single flat sidebar item beside `All accounts` (no separate
 heading, preset groups or filter bar), showing the count of accounts with
 `totp`. `src/core/codes.ts` provides only the small pure selectors used by the
-view: `countCodeAccounts`, `matchesCodeQuery` and `selectCodeAccounts`
-(TOTP-only filter, search across title/username/issuer/account label/site/hosts/
-notes/tags, and deterministic title/issuer/username sorting). No schema change
-is required.
+view: `countCodeAccounts`, `matchesCodeQuery`, `incrementCodeUsage` and
+`selectCodeAccounts` (TOTP-only filter, search across title/username/issuer/
+account label/site/hosts/notes/tags, and ordering by local copy count desc →
+lastCopiedAt desc → title/issuer/username). No schema change is required.
+Successful TOTP copies (from a Codes card or the editor copy button) increment
+`codeUsage[accountId]` and are queued to IndexedDB key `codeUsage`; the map
+is local-only, absent from vault backups/exports and never sent anywhere. In the
+Codes view a copy reorders existing card DOM nodes in place so the copied card
+moves up without losing its code, timer or copied feedback. Clear vault resets
+copy history. There is no decay/windowing or pinning; copy count + recency is
+the whole heuristic.
 
 The Codes panel reuses the list scroll container with a responsive card grid:
 each card shows title, username, large split code and copy/edit actions. Issuer

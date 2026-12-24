@@ -1,6 +1,25 @@
 import { accountHosts, primarySiteKey } from './schema';
 import type { Account } from './schema';
 
+export interface CodeUsageEntry {
+  count: number;
+  lastCopiedAt: number;
+}
+
+/** Local copy statistics keyed by account id; never exported or sent anywhere. */
+export type CodeUsageMap = Record<string, CodeUsageEntry>;
+
+export function incrementCodeUsage(usage: CodeUsageMap, accountId: string, now = Date.now()): CodeUsageMap {
+  const previous = usage[accountId];
+  return {
+    ...usage,
+    [accountId]: {
+      count: Math.min((previous?.count ?? 0) + 1, 999_999),
+      lastCopiedAt: Math.floor(now),
+    },
+  };
+}
+
 /** Live-code views include only accounts that actually have TOTP configured. */
 export function countCodeAccounts(accounts: readonly Account[]): number {
   let count = 0;
@@ -30,7 +49,13 @@ export function matchesCodeQuery(account: Account, query: string): boolean {
   return tokens.every((token) => haystack.includes(token));
 }
 
-function compareCodeAccounts(a: Account, b: Account): number {
+function compareCodeAccounts(a: Account, b: Account, usage: CodeUsageMap): number {
+  const aUsage = usage[a.id];
+  const bUsage = usage[b.id];
+  const countDiff = (bUsage?.count ?? 0) - (aUsage?.count ?? 0);
+  if (countDiff !== 0) return countDiff;
+  const recentDiff = (bUsage?.lastCopiedAt ?? 0) - (aUsage?.lastCopiedAt ?? 0);
+  if (recentDiff !== 0) return recentDiff;
   return (
     a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }) ||
     (a.totp?.issuer ?? '').localeCompare(b.totp?.issuer ?? '', 'en', { sensitivity: 'base' }) ||
@@ -54,9 +79,9 @@ export function titleConveysService(title: string, service: string): boolean {
   return titleLabel === serviceLabel || titleLabel.includes(serviceLabel);
 }
 
-/** All TOTP accounts matching the search query, sorted by title/issuer/username. */
-export function selectCodeAccounts(accounts: readonly Account[], query: string): Account[] {
+/** All TOTP accounts matching the search query, most-copied first then title/issuer/username. */
+export function selectCodeAccounts(accounts: readonly Account[], query: string, usage: CodeUsageMap = {}): Account[] {
   return accounts
     .filter((account) => Boolean(account.totp) && matchesCodeQuery(account, query))
-    .sort(compareCodeAccounts);
+    .sort((a, b) => compareCodeAccounts(a, b, usage));
 }
