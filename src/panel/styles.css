@@ -557,6 +557,14 @@ button:disabled { cursor: not-allowed; }
 
 /* Codes view */
 
+.code-countdown { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 24px; padding: 0 8px 0 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-2); font-size: 10.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.code-countdown-ring { position: relative; width: 14px; height: 14px; flex: 0 0 auto; border-radius: 50%; background: conic-gradient(var(--accent) var(--progress, 0%), var(--surface-3) 0); transition: background 0.2s linear; }
+.code-countdown-ring::after { content: ''; position: absolute; inset: 2.5px; border-radius: 50%; background: var(--surface); }
+.code-countdown-text { min-width: 17px; text-align: right; }
+.code-countdown.low { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+.code-countdown.low .code-countdown-ring { background: conic-gradient(var(--danger) var(--progress, 0%), var(--surface-3) 0); }
+.code-countdown.low .code-countdown-ring::after { background: var(--danger-soft); }
+
 .account-list.code-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: stretch; }
 .account-list.code-grid > .empty-state { grid-column: 1 / -1; }
 

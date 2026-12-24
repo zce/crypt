@@ -124,6 +124,7 @@ let subtitleEl: HTMLElement;
 let searchInputEl: HTMLInputElement;
 let searchClearEl: HTMLButtonElement;
 let resultCountEl: HTMLElement;
+let codeCountdownEl: HTMLElement;
 let accountListEl: HTMLElement;
 let listScrollEl: HTMLElement;
 let sidebarNavEl: HTMLElement | null = null;
@@ -142,6 +143,7 @@ let totpTicker: number | undefined;
 let codesTicker: number | undefined;
 let codesTickerRun = 0;
 let codesTickInFlight = false;
+let codeUnifiedPeriod: number | null = null;
 let localePreference: LocalePreference = 'auto';
 
 const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
@@ -845,7 +847,7 @@ async function bulkDeleteSelected(): Promise<void> {
   showToast(t(ids.length === 1 ? 'toast.bulkDeleted.one' : 'toast.bulkDeleted.many', { count: ids.length }), 'success');
 }
 
-function buildCodeCard(account: Account): HTMLElement {
+function buildCodeCard(account: Account, showTiming: boolean): HTMLElement {
   const totp = account.totp!;
   const issuer = totp.issuer?.trim() ?? '';
   const serviceTag = issuer || primarySiteKey(account) || '';
@@ -889,12 +891,14 @@ function buildCodeCard(account: Account): HTMLElement {
         h('span', { class: 'code-digits', 'data-code-digits': '' }, '······'),
         h('span', { class: 'code-copy-hint' }, icon('copy', 13)),
       ),
-      h(
-        'div',
-        { class: 'code-progress-row' },
-        h('span', { class: 'code-progress' }, h('span', { class: 'code-progress-fill', 'data-code-fill': '' })),
-        h('span', { class: 'code-seconds', 'data-code-seconds': '' }, '--'),
-      ),
+      showTiming
+        ? h(
+            'div',
+            { class: 'code-progress-row' },
+            h('span', { class: 'code-progress' }, h('span', { class: 'code-progress-fill', 'data-code-fill': '' })),
+            h('span', { class: 'code-seconds', 'data-code-seconds': '' }, '--'),
+          )
+        : null,
     ),
     h(
       'button',
@@ -945,7 +949,7 @@ function startCodesTicker(): void {
           const digitsEl = card.querySelector<HTMLElement>('[data-code-digits]');
           const secondsEl = card.querySelector<HTMLElement>('[data-code-seconds]');
           const fillEl = card.querySelector<HTMLElement>('[data-code-fill]');
-          if (!digitsEl || !secondsEl || !fillEl) return;
+          if (!digitsEl) return;
           const period = totp.period;
           const counter = Math.floor(epochSeconds / period);
           const key = JSON.stringify([totp.secret, totp.algorithm, totp.digits, totp.period]);
@@ -965,11 +969,21 @@ function startCodesTicker(): void {
           }
           const elapsed = ((epochSeconds % period) + period) % period;
           const remaining = period - elapsed;
-          secondsEl.textContent = remaining + 's';
-          fillEl.style.width = ((remaining / period) * 100).toFixed(1) + '%';
-          card.classList.toggle('low', remaining <= 5);
+          if (secondsEl) secondsEl.textContent = remaining + 's';
+          if (fillEl) fillEl.style.width = ((remaining / period) * 100).toFixed(1) + '%';
+          if (secondsEl) card.classList.toggle('low', remaining <= 5);
         }),
       );
+      if (codeUnifiedPeriod !== null && codeCountdownEl && !codeCountdownEl.classList.contains('hidden')) {
+        const period = codeUnifiedPeriod;
+        const elapsed = ((epochSeconds % period) + period) % period;
+        const remaining = period - elapsed;
+        const textEl = codeCountdownEl.querySelector<HTMLElement>('[data-code-countdown-text]');
+        const ringEl = codeCountdownEl.querySelector<HTMLElement>('[data-code-countdown-ring]');
+        if (textEl) textEl.textContent = remaining + 's';
+        if (ringEl) ringEl.style.setProperty('--progress', ((remaining / period) * 100).toFixed(1) + '%');
+        codeCountdownEl.classList.toggle('low', remaining <= 5);
+      }
     } finally {
       if (run === codesTickerRun) codesTickInFlight = false;
     }
@@ -983,6 +997,8 @@ function renderCodeList(previousScroll: number): void {
   const total = countCodeAccounts(accounts);
   const visible = selectCodeAccounts(accounts, state.query);
   visibleAccountIds = [];
+  codeUnifiedPeriod = null;
+  codeCountdownEl?.classList.add('hidden');
   if (visible.length === 0) {
     let title = t('codes.noMatchTitle');
     let text = t('codes.noMatchText', { query: state.query.trim() });
@@ -1016,7 +1032,18 @@ function renderCodeList(previousScroll: number): void {
     updateSelectionUi();
     return;
   }
-  for (const account of visible) accountListEl.appendChild(buildCodeCard(account));
+  const periods = new Set(visible.map((account) => account.totp!.period));
+  const unifiedPeriod = periods.size === 1 ? [...periods][0]! : null;
+  codeUnifiedPeriod = unifiedPeriod;
+  if (unifiedPeriod !== null && codeCountdownEl) {
+    codeCountdownEl.classList.remove('hidden');
+    codeCountdownEl.classList.remove('low');
+    const textEl = codeCountdownEl.querySelector<HTMLElement>('[data-code-countdown-text]');
+    const ringEl = codeCountdownEl.querySelector<HTMLElement>('[data-code-countdown-ring]');
+    if (textEl) textEl.textContent = '--';
+    if (ringEl) ringEl.style.setProperty('--progress', '0%');
+  }
+  for (const account of visible) accountListEl.appendChild(buildCodeCard(account, unifiedPeriod === null));
   listScrollEl.scrollTop = previousScroll;
   updateSelectionUi();
   startCodesTicker();
@@ -1031,6 +1058,8 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
     renderCodeList(previousScroll);
     return;
   }
+  codeUnifiedPeriod = null;
+  codeCountdownEl?.classList.add('hidden');
   const scoped = getScopedAccounts();
   const visible = applySearch(scoped);
   const accounts = state.vault.accounts;
@@ -2828,6 +2857,19 @@ function buildShell(): void {
     searchInputEl.focus();
   });
   resultCountEl = h('span', { class: 'result-count', id: 'result-count' }, '');
+  codeCountdownEl = h(
+    'div',
+    {
+      class: 'code-countdown hidden',
+      id: 'code-countdown',
+      role: 'timer',
+      'aria-live': 'off',
+      'aria-label': t('codes.countdownAria'),
+      title: t('codes.countdownTitle'),
+    },
+    h('span', { class: 'code-countdown-ring', 'data-code-countdown-ring': '' }),
+    h('span', { class: 'code-countdown-text', 'data-code-countdown-text': '' }, '--'),
+  );
   selectAllCheckboxEl = h('input', {
     type: 'checkbox',
     id: 'select-all',
@@ -2844,6 +2886,7 @@ function buildShell(): void {
     { class: 'toolbar' },
     h('div', { class: 'search-wrap' }, icon('search', 16), searchInputEl, searchClearEl),
     resultCountEl,
+    codeCountdownEl,
     selectAllWrapEl,
   );
   bulkCountEl = h('span', { class: 'bulk-count', id: 'bulk-count' }, plural('bulk.selected.one', 'bulk.selected.many', 0));

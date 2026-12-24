@@ -164,11 +164,15 @@ notes/tags, and deterministic title/issuer/username sorting). No schema change
 is required.
 
 The Codes panel reuses the list scroll container with a responsive card grid:
-each card shows title, service/issuer pill, username, large split code,
-countdown bar/seconds and copy/edit actions. A single 500 ms global ticker
-regenerates codes only when the counter/config changes and updates remaining
-seconds/progress; it runs only while the Codes view is active and never exposes
-TOTP secrets. Clicking a card copies a freshly generated code (not a cached
+each card shows title, service/issuer pill, username, large split code and
+copy/edit actions. RFC 6238 TOTP period is per-account (default 30 s, but 60 s or
+custom periods are valid), so the countdown is derived from the periods of the
+currently visible codes: when all visible accounts share one period, a single
+shared ring/timer in the toolbar represents every code and per-card bars are
+omitted; when periods are mixed, each card renders its own progress bar/seconds
+instead. A single 500 ms global ticker regenerates codes only when the
+counter/config changes and updates the shared or per-card remaining time; it
+runs only while the Codes view is active and never exposes TOTP secrets. Clicking a card copies a freshly generated code (not a cached
 digit string) and marks the card copied only on success. Edit opens the existing
 editor drawer; closing returns to the same Codes panel. The existing search box
 filters cards, with a no-match empty state; a vault with no TOTP accounts shows

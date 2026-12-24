@@ -27,11 +27,14 @@ commit messages are in English.
   `所有账号` / `All accounts` and shows the live TOTP count. Clicking it opens
   one simple panel with a compact card grid of every account that has TOTP:
   title, service/issuer pill, username, large formatted code, countdown
-  bar/seconds and copy/edit actions. Clicking a card copies a freshly generated
-  code and shows copied feedback; the edit icon opens the account editor while
-  keeping the Codes panel underneath. The existing search filters codes by
-  title, username, issuer, site, notes or tags. There are no preset groups,
-  filter bars, schema changes or extra permissions.
+  bar/seconds and copy/edit actions. When every visible code shares the same
+  period (for example all 30-second accounts), the toolbar shows one shared
+  countdown ring/timer and cards omit repeated per-card bars; mixed periods fall
+  back to per-card countdowns so each code stays accurate. Clicking a card copies
+  a freshly generated code and shows copied feedback; the edit icon opens the
+  account editor while keeping the Codes panel underneath. The existing search
+  filters codes by title, username, issuer, site, notes or tags. There are no
+  preset groups, filter bars, schema changes or extra permissions.
 - **Three providers:**
   - **Crypt 备份** — lossless `crypt-backup` v1 JSON envelope (export and import;
     also accepts raw Vault v3 JSON).
@@ -148,10 +151,12 @@ is committed.
 - **Scrolling and batch operations:** the list and sidebar nav preserve their scroll positions across in-panel re-renders (delete/edit/import/sidebar filter clicks) and across a full page reload (stored per tab in `sessionStorage`); changing filter/search resets scroll to top. Every row has a selection checkbox, and the toolbar offers `全选` for the current filtered/searched list. Selecting any row shows a contextual bar (`已选 N 个账号` / `取消选择` / `批量删除`); batch delete confirms with the exact count, removes the selected accounts from IndexedDB, clears selection and keeps the scroll position. Clicking a checkbox never opens the editor.
 - **Clear vault (double confirmation):** the sidebar footer has a `清空保险库` button (disabled when empty). It asks twice (summary with account count, then a final irreversible-action confirmation), clears IndexedDB and returns the panel to the empty state; useful for debugging/resetting.
 - **Codes view:** click `验证码 / Codes` in the sidebar to open one simple
-  live-code panel. Each card shows title, service/issuer pill, username, large
-  split digits, countdown progress and seconds. Click the card to copy a fresh
-  code; click the edit icon to open the account editor without leaving the Codes
-  panel. The normal search box filters codes by title, username, issuer, site,
+  live-code panel. Each card shows title, service/issuer pill, username and large
+  split digits. If all visible codes use the same TOTP period (22/22 in the
+  current vault are 30 seconds), a single shared countdown ring/seconds appears
+  in the toolbar and cards stay clean; if periods are mixed, each card shows its
+  own progress bar and seconds instead. Click the card to copy a fresh code; click
+  the edit icon to open the account editor without leaving the Codes panel. The normal search box filters codes by title, username, issuer, site,
   notes or tags. Empty states cover no TOTP accounts in the vault and no search
   matches. Codes view hides row checkboxes, select-all and bulk delete.
 - **Editor drawer:** create, edit and delete accounts: title, username, password
@@ -456,18 +461,20 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   first/second dialog keeps data; confirming both clears the vault record,
   resets UI to empty state, preserves language preference and disables the clear
   button), zero page errors and zero external requests.
-- **Codes view — 17 browser checks passed:** seeded synthetic vault (5 TOTP
+- **Codes view — 19 browser checks passed:** seeded synthetic vault (5 TOTP
   accounts across SHA1/6/30, SHA256/8/60 and SHA512/7/45 plus one no-code
   account): sidebar shows exactly two flat top-level items (`All accounts 6`,
-  `Codes 5`) with no Codes heading, preset buttons or filter bar; Codes opens
-  one simple card grid with live split codes/countdowns, title/service/username
-  and no bulk controls; displayed codes match independent TOTP calculations;
-  card click copies a fresh code with copied state/toast; edit icon opens the
-  editor while preserving Codes underneath; search filters by title/tag, shows
+  `Codes 5`) with no Codes heading, preset buttons or filter bar; mixed periods
+  open one simple card grid with per-card countdown bars/seconds and no bulk
+  controls; displayed codes match independent TOTP calculations; card click
+  copies a fresh code with copied state/toast; edit icon opens the editor while
+  preserving Codes underneath; search filters by title/tag, shows
   `Showing 1 / 5 codes`, and no-match state offers Clear search; Chinese switch
   localizes the flat Codes nav item and panel; All accounts restores list and
-  selection controls; zero-code vault shows Codes 0 and a No codes yet empty
-  state; zero page errors and zero external requests.
+  selection controls; a uniform 30-second vault shows one shared toolbar
+  countdown ring/timer and omits all per-card bars, with the shared timer ticking
+  live; zero-code vault shows Codes 0 and a No codes yet empty state; zero page
+  errors and zero external requests.
 - **Scroll and batch flow — 16 browser checks passed:** with 40 seeded accounts in a
   short viewport, row columns align with the new checkbox column; deleting a row
   keeps `scrollTop` (620 → 620); a full page reload restores the saved scroll
