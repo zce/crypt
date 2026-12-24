@@ -26,8 +26,10 @@ commit messages are in English.
 - **Codes view.** A single flat `验证码 / Codes` sidebar item sits beside
   `所有账号` / `All accounts` and shows the live TOTP count. Clicking it opens
   one simple panel with a compact card grid of every account that has TOTP:
-  title, service/issuer pill, username, large formatted code, countdown
-  bar/seconds and copy/edit actions. When every visible code shares the same
+  title, username, large formatted code and copy/edit actions. An issuer pill is
+  shown only when the title does not already identify the service (for example
+  `Payrent` + `Google` or `Aws` + `Amazon Web Services`), so redundant
+  `github.com` + `GitHub` badges stay hidden while issuer remains searchable. When every visible code shares the same
   period (for example all 30-second accounts), the toolbar shows one shared
   countdown ring/timer and cards omit repeated per-card bars; mixed periods fall
   back to per-card countdowns so each code stays accurate. Clicking a card copies
@@ -151,8 +153,8 @@ is committed.
 - **Scrolling and batch operations:** the list and sidebar nav preserve their scroll positions across in-panel re-renders (delete/edit/import/sidebar filter clicks) and across a full page reload (stored per tab in `sessionStorage`); changing filter/search resets scroll to top. Every row has a selection checkbox, and the toolbar offers `全选` for the current filtered/searched list. Selecting any row shows a contextual bar (`已选 N 个账号` / `取消选择` / `批量删除`); batch delete confirms with the exact count, removes the selected accounts from IndexedDB, clears selection and keeps the scroll position. Clicking a checkbox never opens the editor.
 - **Clear vault (double confirmation):** the sidebar footer has a `清空保险库` button (disabled when empty). It asks twice (summary with account count, then a final irreversible-action confirmation), clears IndexedDB and returns the panel to the empty state; useful for debugging/resetting.
 - **Codes view:** click `验证码 / Codes` in the sidebar to open one simple
-  live-code panel. Each card shows title, service/issuer pill, username and large
-  split digits. If all visible codes use the same TOTP period (22/22 in the
+  live-code panel. Each card shows title, username and large split digits; an
+  issuer pill appears only when it adds information beyond the title. If all visible codes use the same TOTP period (22/22 in the
   current vault are 30 seconds), a single shared countdown ring/seconds appears
   in the toolbar and cards stay clean; if periods are mixed, each card shows its
   own progress bar and seconds instead. Click the card to copy a fresh code; click
@@ -399,7 +401,7 @@ crypt/
 
 ```bash
 npm test
-# 12 test files, 131 tests, all passing (no browser required)
+# 12 test files, 132 tests, all passing (no browser required)
 ```
 
 - `tests/providers.test.ts`: registry/detection; Apple, Chrome and Crypt
@@ -418,7 +420,8 @@ npm test
   (versions up to 40, UTF-8, capacity limit, otpauth round-trip, inverted/blank
   pixels).
 - `tests/codes.test.ts`: live-code counting, TOTP-only selection, search
-  matching and deterministic title/issuer/username sorting.
+  matching, deterministic title/issuer/username sorting and issuer-badge
+  redundancy checks (title conveys service).
 - `tests/i18n.test.ts`: browser-language resolution (zh-*/en), runtime
   dictionary switching, interpolation/plurals, localized provider/export names,
   parser/planner diagnostics and dynamic TOTP error messages.

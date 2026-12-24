@@ -11,7 +11,7 @@ import type { LocalePreference, MessageKey, Vars } from '../core/i18n';
 import type { Account, TotpSecret, Vault } from '../core/schema';
 import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri, parseTotpValue, toOtpAuthUri } from '../core/totp';
 import { buildImportPreview } from '../core/import/planner';
-import { countCodeAccounts, selectCodeAccounts } from '../core/codes';
+import { countCodeAccounts, selectCodeAccounts, titleConveysService } from '../core/codes';
 import type { ImportPreview } from '../core/import/planner';
 import { EXPORT_FORMATS, PROVIDERS, autoDetectProvider, getExportFormat } from '../core/providers';
 import type { ProviderId, VaultProvider } from '../core/providers';
@@ -851,7 +851,7 @@ function buildCodeCard(account: Account, showTiming: boolean): HTMLElement {
   const totp = account.totp!;
   const issuer = totp.issuer?.trim() ?? '';
   const serviceTag = issuer || primarySiteKey(account) || '';
-  const showService = serviceTag !== '' && serviceTag.toLowerCase() !== account.title.trim().toLowerCase();
+  const showService = serviceTag !== '' && !titleConveysService(account.title, serviceTag);
   const card = h(
     'article',
     { class: 'code-card', dataset: { accountId: account.id } },

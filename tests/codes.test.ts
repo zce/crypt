@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countCodeAccounts, matchesCodeQuery, selectCodeAccounts } from '../src/core/codes';
+import { countCodeAccounts, matchesCodeQuery, selectCodeAccounts, titleConveysService } from '../src/core/codes';
 import type { Account, TotpSecret } from '../src/core/schema';
 
 const sha1: TotpSecret = { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 };
@@ -19,6 +19,16 @@ describe('code selection', () => {
     expect(countCodeAccounts(accounts)).toBe(5);
     expect(selectCodeAccounts(accounts, '').map((a) => a.id)).toEqual(['alpha', 'aws', 'manual', 'only', 'zeta']);
     expect(countCodeAccounts([])).toBe(0);
+  });
+
+  it('hides issuer badges when the title already conveys the service', () => {
+    expect(titleConveysService('github.com', 'GitHub')).toBe(true);
+    expect(titleConveysService('accounts.google.com', 'Google')).toBe(true);
+    expect(titleConveysService('GitHub', 'GitHub')).toBe(true);
+    expect(titleConveysService('Payabli Sandbox', 'Payabli')).toBe(true);
+    expect(titleConveysService('Payrent', 'Google')).toBe(false);
+    expect(titleConveysService('Aws', 'Amazon Web Services')).toBe(false);
+    expect(titleConveysService('任意标题', '')).toBe(true);
   });
 
   it('searches codes across issuer, account label, username, sites, notes and tags', () => {

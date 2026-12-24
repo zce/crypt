@@ -164,8 +164,12 @@ notes/tags, and deterministic title/issuer/username sorting). No schema change
 is required.
 
 The Codes panel reuses the list scroll container with a responsive card grid:
-each card shows title, service/issuer pill, username, large split code and
-copy/edit actions. RFC 6238 TOTP period is per-account (default 30 s, but 60 s or
+each card shows title, username, large split code and copy/edit actions. Issuer
+is kept in the model and search index; the service/issuer pill is rendered only
+when `titleConveysService(title, issuerOrSite)` is false (normalized
+case/punctuation-insensitive containment), so `accounts.google.com` + Google or
+`github.com` + GitHub do not add redundant badges while `Payrent` + Google and
+`Aws` + Amazon Web Services still do. RFC 6238 TOTP period is per-account (default 30 s, but 60 s or
 custom periods are valid), so the countdown is derived from the periods of the
 currently visible codes: when all visible accounts share one period, a single
 shared ring/timer in the toolbar represents every code and per-card bars are

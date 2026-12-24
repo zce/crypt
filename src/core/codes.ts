@@ -39,6 +39,21 @@ function compareCodeAccounts(a: Account, b: Account): number {
   );
 }
 
+function normalizeServiceLabel(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+}
+
+/** True when the account title already identifies the issuer/site (e.g. github.com vs GitHub). */
+export function titleConveysService(title: string, service: string): boolean {
+  const serviceLabel = normalizeServiceLabel(service);
+  if (!serviceLabel) return true;
+  const titleLabel = normalizeServiceLabel(title);
+  return titleLabel === serviceLabel || titleLabel.includes(serviceLabel);
+}
+
 /** All TOTP accounts matching the search query, sorted by title/issuer/username. */
 export function selectCodeAccounts(accounts: readonly Account[], query: string): Account[] {
   return accounts
