@@ -61,7 +61,8 @@ Screenshots use synthetic accounts, passwords, and TOTP secrets only.
 ## Privacy practices (dashboard answers)
 
 - **Single purpose:** Local password and TOTP vault management with autofill on matching websites.
-- **Data collection / transmission:** None. Vault data and preferences stay in local IndexedDB and are never sent off the device. No analytics, telemetry, ads, or remote code.
+- **Data categories disclosed (local-only handling):** Personally identifiable information (usernames, email addresses, notes) and Authentication information (passwords, TOTP secrets). Data is stored only in local IndexedDB on the user's device, never transmitted, sold, or shared. No analytics, telemetry, ads, or remote code.
+- **Required certifications:** do not sell/transfer data outside approved uses; do not use/transfer data for unrelated purposes; do not use/transfer data for creditworthiness or lending.
 - **Remote code:** No. All scripts, styles, icons, locale files, jsQR, and Public Suffix List data are bundled.
 - **Permission justification — clipboardRead:** Used only when the user explicitly clicks “读取剪贴板 / Read clipboard” in the TOTP editor to read a copied QR-code image or otpauth:// link. Never read automatically.
 - **Host access / content script justification:** The content script runs on http/https pages and frames to detect login and OTP forms and fill credentials matching saved account URLs. Processing is local; no page data is transmitted.
