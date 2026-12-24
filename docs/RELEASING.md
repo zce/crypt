@@ -48,6 +48,10 @@ To validate a local tag explicitly: `node scripts/package-release.mjs --tag v0.3
 The script requires `zip` on `PATH` (present on GitHub `ubuntu-latest` runners
 and standard Fedora installs). `release/` is git-ignored.
 
+Store listing assets (synthetic screenshots, short/detailed descriptions,
+privacy-practice answers, and privacy policy link) live in `store/listing.md`,
+`store/screenshots/`, and `docs/PRIVACY.md`.
+
 ## Chrome Web Store auto-publish
 
 The optional `publish-chrome-web-store` job uses the Chrome Web Store API

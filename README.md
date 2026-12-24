@@ -409,6 +409,9 @@ crypt/
 ├── schema/vault.schema.json     # Vault v3 JSON Schema
 ├── docs/DESIGN.md               # storage/import/autofill design rationale
 ├── docs/RELEASING.md            # tag releases + optional Chrome Web Store publishing
+├── docs/PRIVACY.md              # store privacy policy
+├── store/listing.md             # Chrome Web Store copy, permissions, screenshots index
+├── store/screenshots/           # 1280x800 synthetic-data listing screenshots (zh/en)
 ├── .github/workflows/           # ci.yml (main/PR) + release.yml (tag v*)
 ├── public/manifest.json         # MV3, clipboardRead, toolbar action, content script, key
 ├── public/_locales/             # en + zh_CN manifest messages
