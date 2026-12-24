@@ -58,6 +58,11 @@ describe('MV3 manifest contract', () => {
     expect(id).toBe('ndfflbnaomjameeonkhljaebcflhpbhg');
   });
 
+  it('keeps package.json and manifest versions in sync for tagged releases', () => {
+    const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'));
+    expect(pkg.version).toBe(manifest.version);
+  });
+
   it('references icon assets that exist in the repository', () => {
     for (const size of ['16', '32', '48', '128']) {
       expect(existsSync(new URL('public/icons/icon-' + size + '.png', root))).toBe(true);

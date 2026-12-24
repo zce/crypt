@@ -108,6 +108,13 @@ npm run extension-id # prints the stable extension id from manifest "key"
 2. Click **Load unpacked** and select this repository's `dist/` directory.
 3. Optional: pin **Crypt** to the toolbar; clicking it opens the management panel.
 
+Tagged releases are built and packaged by GitHub Actions
+(`.github/workflows/release.yml`): pushing `vX.Y.Z` runs tests/build, creates a
+`crypt-vX.Y.Z.zip` + SHA-256 checksum, attaches them to the GitHub Release, and
+can optionally upload and submit the same ZIP to the Chrome Web Store via API
+v2. See [`docs/RELEASING.md`](docs/RELEASING.md) for release steps and Chrome
+Web Store credential setup.
+
 `dist/` is self-contained. After code changes run `npm run build` and press
 **Reload** on the Crypt card in `helium://extensions`; reload open tabs so their
 content scripts pick up the new version.
@@ -378,6 +385,8 @@ npm run dev         # vite build --watch --mode development (writes dist/)
 npm run build       # typecheck + production build into dist/
 npm test            # vitest run
 npm run typecheck   # tsc --noEmit
+npm run release:package  # validate release metadata + zip dist/ into release/
+npm run release:cws      # upload/publish via Chrome Web Store API v2 (CI or local)
 npm run extension-id
 node scripts/update-psl.mjs       # refresh offline PSL (network needed)
 node scripts/generate-icons.mjs   # regenerate public/icons/*.png
@@ -390,10 +399,12 @@ crypt/
 ├── fixtures/                    # synthetic Apple/Chrome CSVs + vault.example.json
 ├── schema/vault.schema.json     # Vault v3 JSON Schema
 ├── docs/DESIGN.md               # storage/import/autofill design rationale
+├── docs/RELEASING.md            # tag releases + optional Chrome Web Store publishing
+├── .github/workflows/           # ci.yml (main/PR) + release.yml (tag v*)
 ├── public/manifest.json         # MV3, clipboardRead, toolbar action, content script, key
 ├── public/_locales/             # en + zh_CN manifest messages
 ├── panel.html                   # full-page management panel entry
-├── scripts/                     # extension-id, PSL refresh, icon generator
+├── scripts/                     # extension-id, package-release, publish-cws, PSL refresh, icon generator
 ├── src/
 │   ├── background.ts            # toolbar → panel; credential/TOTP replies from v3 vault
 │   ├── content/autofill.ts      # silent autofill + native datalist suggestions
@@ -419,7 +430,7 @@ crypt/
 
 ```bash
 npm test
-# 12 test files, 133 tests, all passing (no browser required)
+# 12 test files, 134 tests, all passing (no browser required)
 ```
 
 - `tests/providers.test.ts`: registry/detection; Apple, Chrome and Crypt
@@ -446,8 +457,8 @@ npm test
   parser/planner diagnostics and dynamic TOTP error messages.
 - `tests/csv.test.ts`, `tests/domain-psl.test.ts`, `tests/totp.test.ts`,
   `tests/manifest.test.ts`: parser, PSL/domain, TOTP vectors, MV3 contract
-  (only `clipboardRead`, full-page action, default CSP, stable key) and
-  `_locales` manifest messages.
+  (only `clipboardRead`, full-page action, default CSP, stable key, manifest/package
+  version sync) and `_locales` manifest messages.
 
 Fixtures are synthetic with no real credentials; never commit real exports.
 

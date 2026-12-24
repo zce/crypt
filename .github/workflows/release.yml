@@ -1,0 +1,105 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Test, package and create GitHub Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      tag: ${{ steps.package.outputs.tag }}
+      zip_path: ${{ steps.package.outputs.zip_path }}
+      sha256_path: ${{ steps.package.outputs.sha256_path }}
+      extension_id: ${{ steps.package.outputs.extension_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Typecheck and build
+        run: npm run build
+
+      - name: Validate tag and package extension
+        id: package
+        run: node scripts/package-release.mjs --tag "$GITHUB_REF_NAME"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: crypt-release
+          path: |
+            release/*.zip
+            release/*.sha256
+          if-no-files-found: error
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/*.zip release/*.sha256 --clobber
+          else
+            gh release create "$TAG" release/*.zip release/*.sha256 \
+              --verify-tag \
+              --title "Crypt $TAG" \
+              --generate-notes
+          fi
+
+  publish-chrome-web-store:
+    name: Publish to Chrome Web Store
+    needs: package
+    if: ${{ vars.CWS_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    environment: chrome-web-store
+    concurrency:
+      group: chrome-web-store
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Download release package
+        uses: actions/download-artifact@v8
+        with:
+          name: crypt-release
+          path: release
+
+      - name: Upload and submit to Chrome Web Store
+        env:
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ needs.package.outputs.extension_id }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_ZIP_PATH: ${{ needs.package.outputs.zip_path }}
+        run: node scripts/publish-cws.mjs
