@@ -26,14 +26,16 @@ commit messages are in English.
 - **Codes view.** A single flat `验证码 / Codes` sidebar item sits beside
   `所有账号` / `All accounts` and shows the live TOTP count. Clicking it opens
   one simple panel with a compact card grid of every account that has TOTP:
-  title, username, large formatted code and copy/edit actions. An issuer pill is
+  title, username and large formatted code; clicking anywhere on the card copies
+  it (no separate copy icon) and the small edit pencil opens the account editor.
+  An issuer pill is
   shown only when the title does not already identify the service (for example
   `Payrent` + `Google` or `Aws` + `Amazon Web Services`), so redundant
   `github.com` + `GitHub` badges stay hidden while issuer remains searchable. When every visible code shares the same
   period (for example all 30-second accounts), the toolbar shows one shared
   countdown ring/timer and cards omit repeated per-card bars; mixed periods fall
   back to per-card countdowns so each code stays accurate. Clicking a card copies
-  a freshly generated code and shows copied feedback; the edit icon opens the
+  a freshly generated code and shows copied feedback; the edit pencil opens the
   account editor while keeping the Codes panel underneath. The existing search
   filters codes by title, username, issuer, site, notes or tags. Successful
   copies increment a local per-account usage counter but do not jump cards
@@ -170,7 +172,8 @@ is committed.
   increments its local usage count without reordering the current session; the
   new order applies next time Codes is opened or the panel reloads). The
   `排序 / Sort` segmented control chooses `常用 / Frequent` or `名称 / Name`;
-  click the edit icon to open the account editor without leaving the Codes panel. The normal search box filters codes by title, username, issuer, site,
+  click the edit pencil to open the account editor without leaving the Codes panel.
+  The normal search box filters codes by title, username, issuer, site,
   notes or tags. Empty states cover no TOTP accounts in the vault and no search
   matches. Codes view hides row checkboxes, select-all and bulk delete.
 - **Editor drawer:** create, edit and delete accounts: title, username, password
@@ -180,9 +183,10 @@ is committed.
   pasted URL lists update the preview live and switching back preserves the
   lines), optional TOTP (secret, algorithm, digits, period, issuer, account
   label), comma-separated tags, notes. Unsaved edits prompt before
-  discarding. Saves go directly to IndexedDB; errors are shown inline. Each list
-  row also has direct edit and delete icon buttons; the row delete button opens
-  the confirmation dialog immediately without opening the editor.
+  discarding. Saves go directly to IndexedDB; errors are shown inline. Clicking
+  an account row opens the editor directly; the row keeps only the direct delete
+  icon button (plus the TOTP pill), and delete asks for confirmation without
+  opening the editor.
 - **TOTP helpers:** the editor previews the current code from valid draft TOTP
   settings with a countdown/progress bar and a copy button. `二维码` renders
   `otpauth://totp/...` as a local SVG QR in a dialog (secret warning included).
@@ -485,11 +489,12 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   `Codes 5`) with no Codes heading, preset buttons or filter bar; mixed periods
   open one simple card grid with per-card countdown bars/seconds and no bulk
   controls; displayed codes match independent TOTP calculations; card click
-  copies a fresh code with copied state/toast, increments local `codeUsage` but
+  copies a fresh code with copied state/toast and no separate copy icon,
+  increments local `codeUsage` but
   keeps the current order stable (no jump); leaving and reopening Codes applies
   the latest frequency ordering, which also survives reload; compact Sort
   selector switches between Frequent and Name immediately, remembers Name across
-  reload, and switching back to Frequent restores usage ordering; edit icon
+  reload, and switching back to Frequent restores usage ordering; edit pencil
   opens the editor while preserving Codes underneath; search filters by
   title/tag, shows `Showing 1 / 5 codes`, and no-match state offers Clear search;
   Chinese switch localizes flat Codes nav, panel and sort control; All accounts

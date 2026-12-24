@@ -149,7 +149,9 @@ writes go through validated `writeStoredVault`; all reads via
 `readStoredVault` (with legacy migration). The account list and sidebar
 nav keep scroll across rerenders and reload (sessionStorage per tab), support
 row checkboxes, `全选` for the current view and a `批量删除` bar with count
-confirmation. The sidebar
+confirmation. Account rows omit the redundant edit icon because clicking the
+row already opens the editor; only the direct delete icon remains beside the
+TOTP pill. The sidebar
 footer offers a
 `清空保险库` action for debugging/reset, guarded by two sequential confirmation
 dialogs (count summary, then irreversible-action confirmation) before clearing
@@ -177,7 +179,9 @@ history but preserves sort/language preferences. There is no decay/windowing or
 pinning; copy count + recency is the whole heuristic.
 
 The Codes panel reuses the list scroll container with a responsive card grid:
-each card shows title, username, large split code and copy/edit actions. Issuer
+each card shows title, username and large split code; the whole card is the
+copy button (no separate copy icon) and a small edit pencil opens the account
+editor. Issuer
 is kept in the model and search index; the service/issuer pill is rendered only
 when `titleConveysService(title, issuerOrSite)` is false (normalized
 case/punctuation-insensitive containment), so `accounts.google.com` + Google or

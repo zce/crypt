@@ -741,20 +741,6 @@ function buildAccountRow(account: Account, selected: boolean): HTMLElement {
     buildHostChips(account),
   );
 
-  const editButton = h(
-    'button',
-    {
-      type: 'button',
-      class: 'icon-button row-edit',
-      title: t('row.editTitle'),
-      'aria-label': t('row.editAriaShort', { title: account.title }),
-      onclick: (event: Event) => {
-        event.stopPropagation();
-        open();
-      },
-    },
-    icon('edit', 14),
-  );
   const deleteButton = h(
     'button',
     {
@@ -773,7 +759,6 @@ function buildAccountRow(account: Account, selected: boolean): HTMLElement {
     'div',
     { class: 'row-side' },
     account.totp ? h('span', { class: 'pill pill-totp', title: t('row.totpTitle') }, 'TOTP') : null,
-    editButton,
     deleteButton,
   );
 
@@ -922,12 +907,7 @@ function buildCodeCard(account: Account, showTiming: boolean): HTMLElement {
           account.username.trim() || t('common.emptyValue'),
         ),
       ),
-      h(
-        'div',
-        { class: 'code-digits-row' },
-        h('span', { class: 'code-digits', 'data-code-digits': '' }, '······'),
-        h('span', { class: 'code-copy-hint' }, icon('copy', 13)),
-      ),
+      h('span', { class: 'code-digits', 'data-code-digits': '' }, '······'),
       showTiming
         ? h(
             'div',
