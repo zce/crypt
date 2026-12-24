@@ -129,6 +129,8 @@ let totpTicker: number | undefined;
 const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
 const SCROLL_STORAGE_KEY = 'crypt.panel.scrollTop';
 const SIDEBAR_SCROLL_STORAGE_KEY = 'crypt.panel.sidebarScrollTop';
+const URL_EDITOR_MODE_KEY = 'crypt.panel.urlEditorMode';
+let urlEditorMode: 'list' | 'multiline' = 'list';
 let saveInFlight = false;
 let visibleAccountIds: string[] = [];
 const selectedAccountIds = new Set<string>();
@@ -940,59 +942,112 @@ function renderEditor(): void {
   );
 
   // URLs section
-  const urlRows = h('div', { class: 'url-list-editor' });
-  draft.urls.forEach((url, index) => {
-    const urlInput = h('input', {
-      class: 'input',
-      type: 'text',
-      value: url,
-      placeholder: 'https://example.com',
-      spellcheck: 'false',
-      autocomplete: 'off',
-      'aria-label': '登录 URL ' + (index + 1),
-      oninput: (event: Event) => {
-        draft.urls[index] = (event.target as HTMLInputElement).value;
-        markEditorDirty();
-        updateDerivedPreview();
-      },
-    });
-    const removeUrl = h(
-      'button',
-      {
-        type: 'button',
-        class: 'icon-button url-remove',
-        title: '移除此 URL',
-        'aria-label': '移除 URL ' + (index + 1),
-        disabled: draft.urls.length <= 1,
-        onclick: () => {
-          if (draft.urls.length <= 1) return;
-          draft.urls.splice(index, 1);
-          markEditorDirty();
-          renderEditor();
-        },
-      },
-      icon('close', 15),
-    );
-    urlRows.appendChild(h('div', { class: 'url-row' }, urlInput, removeUrl));
-  });
-  const addUrlButton = h(
+  if (draft.urls.length === 0) draft.urls = [''];
+  const urlModeButton = h(
     'button',
     {
       type: 'button',
-      class: 'btn btn-ghost btn-sm add-url-btn',
+      class: 'btn btn-ghost btn-sm url-mode-toggle',
+      title: urlEditorMode === 'list' ? '切换到多行文本编辑' : '切换到逐条编辑',
       onclick: () => {
-        draft.urls.push('');
-        markEditorDirty();
+        urlEditorMode = urlEditorMode === 'list' ? 'multiline' : 'list';
+        try {
+          window.sessionStorage.setItem(URL_EDITOR_MODE_KEY, urlEditorMode);
+        } catch {
+          // sessionStorage unavailable: preference is session-only.
+        }
         renderEditor();
         window.requestAnimationFrame(() => {
-          const inputs = editorRegionEl.querySelectorAll<HTMLInputElement>('.url-list-editor input');
-          inputs[inputs.length - 1]?.focus();
+          if (urlEditorMode === 'multiline') document.getElementById('field-urls-multiline')?.focus();
+          else editorRegionEl.querySelector<HTMLInputElement>('.url-list-editor input')?.focus();
         });
       },
     },
-    icon('plus', 14),
-    '添加 URL',
+    urlEditorMode === 'list' ? '多行编辑' : '逐条编辑',
   );
+  let urlEditor: HTMLElement;
+  if (urlEditorMode === 'multiline') {
+    const urlTextarea = h('textarea', {
+      class: 'textarea mono url-multiline',
+      id: 'field-urls-multiline',
+      rows: '5',
+      placeholder: '每行一条 URL，例如：\nhttps://example.com\nhttps://sso.example.net',
+      spellcheck: 'false',
+      autocomplete: 'off',
+      'aria-label': '登录 URL（每行一条）',
+      oninput: (event: Event) => {
+        const lines = (event.target as HTMLTextAreaElement).value
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        draft.urls = lines.length > 0 ? lines : [''];
+        markEditorDirty();
+        updateDerivedPreview();
+      },
+    }) as HTMLTextAreaElement;
+    urlTextarea.value = draft.urls.filter((url) => url.trim() !== '').join('\n');
+    urlEditor = h(
+      'div',
+      { class: 'url-multiline-wrap' },
+      urlTextarea,
+      h('p', { class: 'url-multiline-hint' }, '每行一条 URL；可直接粘贴多行，空行会被忽略。'),
+    );
+  } else {
+    const urlRows = h('div', { class: 'url-list-editor' });
+    draft.urls.forEach((url, index) => {
+      const urlInput = h('input', {
+        class: 'input',
+        type: 'text',
+        value: url,
+        placeholder: 'https://example.com',
+        spellcheck: 'false',
+        autocomplete: 'off',
+        'aria-label': '登录 URL ' + (index + 1),
+        oninput: (event: Event) => {
+          draft.urls[index] = (event.target as HTMLInputElement).value;
+          markEditorDirty();
+          updateDerivedPreview();
+        },
+      });
+      const removeUrl = h(
+        'button',
+        {
+          type: 'button',
+          class: 'icon-button url-remove',
+          title: '移除此 URL',
+          'aria-label': '移除 URL ' + (index + 1),
+          disabled: draft.urls.length <= 1,
+          onclick: () => {
+            if (draft.urls.length <= 1) return;
+            draft.urls.splice(index, 1);
+            markEditorDirty();
+            renderEditor();
+          },
+        },
+        icon('close', 15),
+      );
+      urlRows.appendChild(h('div', { class: 'url-row' }, urlInput, removeUrl));
+    });
+    const addUrlButton = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm add-url-btn',
+        onclick: () => {
+          draft.urls.push('');
+          markEditorDirty();
+          renderEditor();
+          window.requestAnimationFrame(() => {
+            const inputs = editorRegionEl.querySelectorAll<HTMLInputElement>('.url-list-editor input');
+            inputs[inputs.length - 1]?.focus();
+          });
+        },
+      },
+      icon('plus', 14),
+      '添加 URL',
+    );
+    urlEditor = h('div', { class: 'url-list-wrap' }, urlRows, addUrlButton);
+  }
   const derivedBox = h(
     'div',
     { class: 'derived-box' },
@@ -1005,12 +1060,16 @@ function renderEditor(): void {
       { class: 'form-section' },
       h(
         'div',
-        { class: 'section-head' },
+        { class: 'section-head section-head-tools' },
         h('h3', {}, '登录地址'),
-        h('span', { class: 'section-hint' }, '第一条 URL 决定站点分组'),
+        h(
+          'div',
+          { class: 'section-tools' },
+          h('span', { class: 'section-hint' }, '第一条 URL 决定站点分组'),
+          urlModeButton,
+        ),
       ),
-      urlRows,
-      addUrlButton,
+      urlEditor,
       derivedBox,
     ),
   );
@@ -2228,7 +2287,7 @@ function openImportModal(): void {
         icon('close', 16),
       ),
     ),
-    h('p', { class: 'import-desc' }, '支持 Crypt 备份 JSON、Apple Passwords CSV、Chrome / Edge CSV；文件只在本机解析。'),
+    h('p', { class: 'import-desc' }, '支持 Crypt 备份、Apple Passwords、Chrome / Edge；文件只在本机解析。'),
     h('div', { class: 'import-controls' }, providerSelect, pickButton, fileNameEl, fileInput),
     previewEl,
     h(
@@ -2462,6 +2521,11 @@ function buildShell(): void {
 
 async function init(): Promise<void> {
   buildShell();
+  try {
+    if (window.sessionStorage.getItem(URL_EDITOR_MODE_KEY) === 'multiline') urlEditorMode = 'multiline';
+  } catch {
+    // Ignore unavailable sessionStorage.
+  }
   let loadError: unknown = null;
   try {
     state.vault = await readStoredVault();

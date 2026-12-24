@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCsv } from '../src/core/csv';
 import { parseOtpAuthUri } from '../src/core/totp';
 import { autoDetectProvider, detectProviders, EXPORT_FORMATS, getProvider, PROVIDERS } from '../src/core/providers';
-import { appleProvider, serializeAppleCsvSplit } from '../src/core/providers/apple';
+import { appleProvider } from '../src/core/providers/apple';
 import { chromeProvider } from '../src/core/providers/chrome';
 import { CRYPT_BACKUP_FORMAT, CRYPT_BACKUP_VERSION, createCryptBackup, cryptProvider, serializeCryptBackup } from '../src/core/providers/crypt';
 import { validateVault } from '../src/core/schema';
@@ -33,12 +33,12 @@ const trickyVault: Vault = validateVault({
 describe('provider registry and detection', () => {
   it('registers Crypt, Apple and Chrome providers only', () => {
     expect(PROVIDERS.map((provider) => provider.id)).toEqual(['crypt', 'apple', 'chrome']);
-    expect(getProvider('apple')?.displayName).toBe('Apple Passwords CSV');
-    expect(getProvider('chrome')?.displayName).toBe('Chrome / Edge CSV');
-    expect(getProvider('crypt')?.displayName).toBe('Crypt 备份（JSON）');
+    expect(getProvider('apple')?.displayName).toBe('Apple Passwords');
+    expect(getProvider('chrome')?.displayName).toBe('Chrome / Edge');
+    expect(getProvider('crypt')?.displayName).toBe('Crypt 备份');
     expect(getProvider('proton')).toBeUndefined();
-    expect(EXPORT_FORMATS.map((format) => format.id)).toEqual(['crypt', 'apple', 'apple-split', 'chrome']);
-    expect(EXPORT_FORMATS.find((format) => format.id === 'apple-split')?.displayName).toContain('按 URL 拆分');
+    expect(EXPORT_FORMATS.map((format) => format.id)).toEqual(['crypt', 'apple', 'chrome']);
+    expect(EXPORT_FORMATS.map((format) => format.displayName)).toEqual(['Crypt 备份', 'Apple Passwords', 'Chrome / Edge']);
   });
 
   it('auto-detects Crypt backup JSON, raw Vault JSON, Apple CSV and Chrome CSV', () => {
@@ -113,71 +113,20 @@ describe('Apple Passwords CSV provider', () => {
     expect(result.rowCount).toBe(1);
   });
 
-  it('exports RFC 4180 CSV with Apple headers, CRLF, extra URLs in Notes and otpauth URIs', () => {
+  it('exports RFC 4180 CSV with Apple headers, CRLF, one row per URL and repeated fields', () => {
     const csv = appleProvider.serialize(trickyVault);
     expect(csv.endsWith('\r\n')).toBe(true);
-    const table = parseCsv(csv);
-    expect(table.errors).toEqual([]);
-    expect(table.rawHeaders).toEqual(['Title', 'URL', 'Username', 'Password', 'Notes', 'OTPAUTH']);
-    expect(table.records).toHaveLength(2);
-    const shop = table.records.find((record) => record.values.title === 'Comma, "Quote" Shop')!;
-    expect(shop.values.url).toBe('https://example.com');
-    expect(shop.values.username).toBe('user,name');
-    expect(shop.values.password).toBe('p@ss,"word"\nline2');
-    expect(shop.values.notes).toContain('line1, with comma\nline2 "quoted"');
-    expect(shop.values.notes).toContain('Other URLs:\nhttps://sso.example.net');
-    expect(parseOtpAuthUri(shop.values.otpauth!)).toEqual({
-      secret: 'JBSWY3DPEHPK3PXP',
-      algorithm: 'SHA256',
-      digits: 8,
-      period: 60,
-      issuer: 'Example Shop',
-      account: 'alice@example.com',
-    });
-    const empty = table.records.find((record) => record.values.title === 'Intranet')!;
-    expect(empty.values.url).toBe('');
-    expect(empty.values.otpauth).toBe('');
-    expect(appleProvider.serialize({ schemaVersion: 3, accounts: [] })).toBe('Title,URL,Username,Password,Notes,OTPAUTH\r\n');
-  });
-
-  it('round-trips exported Apple CSV: title, primary URL, username, password and TOTP survive', () => {
-    const parsed = appleProvider.parse(appleProvider.serialize(exampleVault));
-    expect(parsed.errors).toEqual([]);
-    expect(parsed.accounts).toHaveLength(exampleVault.accounts.length);
-    for (const original of exampleVault.accounts) {
-      const imported = parsed.accounts.find((account) => account.title === original.title)!;
-      expect(imported.username).toBe(original.username);
-      expect(imported.password).toBe(original.password);
-      expect(imported.urls).toEqual(original.urls.length > 0 ? [original.urls[0]] : []);
-      if (original.totp) {
-        expect(imported.totp).toBeDefined();
-        expect(imported.totp!.secret).toBe(original.totp.secret);
-        expect(imported.totp!.algorithm).toBe(original.totp.algorithm);
-        expect(imported.totp!.digits).toBe(original.totp.digits);
-        expect(imported.totp!.period).toBe(original.totp.period);
-        if (original.totp.issuer) expect(imported.totp!.issuer).toBe(original.totp.issuer);
-      } else {
-        expect(imported.totp).toBeUndefined();
-      }
-    }
-    const sso = parsed.accounts.find((account) => account.title === 'Example SSO')!;
-    expect(sso.urls).toEqual(['https://example.com']);
-    expect(sso.notes).toContain('Other URLs:\nhttps://sso.example.net');
-  });
-
-  it('split export emits one row per URL with repeated fields and no Other URLs note', () => {
-    const csv = serializeAppleCsvSplit(trickyVault);
     const table = parseCsv(csv);
     expect(table.errors).toEqual([]);
     expect(table.rawHeaders).toEqual(['Title', 'URL', 'Username', 'Password', 'Notes', 'OTPAUTH']);
     expect(table.records).toHaveLength(3);
     const shopRows = table.records.filter((record) => record.values.title === 'Comma, "Quote" Shop');
     expect(shopRows.map((record) => record.values.url)).toEqual(['https://example.com', 'https://sso.example.net']);
-    for (const row of shopRows) {
-      expect(row.values.username).toBe('user,name');
-      expect(row.values.password).toBe('p@ss,"word"\nline2');
-      expect(row.values.notes).toBe('line1, with comma\nline2 "quoted"');
-      expect(parseOtpAuthUri(row.values.otpauth!)).toEqual({
+    for (const shop of shopRows) {
+      expect(shop.values.username).toBe('user,name');
+      expect(shop.values.password).toBe('p@ss,"word"\nline2');
+      expect(shop.values.notes).toBe('line1, with comma\nline2 "quoted"');
+      expect(parseOtpAuthUri(shop.values.otpauth!)).toEqual({
         secret: 'JBSWY3DPEHPK3PXP',
         algorithm: 'SHA256',
         digits: 8,
@@ -187,12 +136,43 @@ describe('Apple Passwords CSV provider', () => {
       });
     }
     expect(csv).not.toContain('Other URLs:');
-    const intranet = table.records.find((record) => record.values.title === 'Intranet')!;
-    expect(intranet.values.url).toBe('');
-    expect(intranet.values.notes).toBe('');
-    const splitExample = parseCsv(serializeAppleCsvSplit(exampleVault));
-    expect(splitExample.records).toHaveLength(exampleVault.accounts.reduce((count, account) => count + Math.max(1, account.urls.length), 0));
-    expect(serializeAppleCsvSplit({ schemaVersion: 3, accounts: [] })).toBe('Title,URL,Username,Password,Notes,OTPAUTH\r\n');
+    const empty = table.records.find((record) => record.values.title === 'Intranet')!;
+    expect(empty.values.url).toBe('');
+    expect(empty.values.otpauth).toBe('');
+    expect(empty.values.notes).toBe('');
+    expect(appleProvider.serialize({ schemaVersion: 3, accounts: [] })).toBe('Title,URL,Username,Password,Notes,OTPAUTH\r\n');
+  });
+
+  it('round-trips exported Apple CSV rows: multi-URL accounts appear once per URL with repeated credentials', () => {
+    const csv = appleProvider.serialize(exampleVault);
+    const parsed = appleProvider.parse(csv);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.warnings).toEqual([]);
+    const expectedRows = exampleVault.accounts.reduce((count, account) => count + Math.max(1, account.urls.length), 0);
+    expect(parsed.accounts).toHaveLength(expectedRows);
+    expect(csv).not.toContain('Other URLs:');
+    for (const original of exampleVault.accounts) {
+      const rows = parsed.accounts.filter((account) => account.title === original.title);
+      expect(rows).toHaveLength(Math.max(1, original.urls.length));
+      rows.forEach((imported, index) => {
+        expect(imported.username).toBe(original.username);
+        expect(imported.password).toBe(original.password);
+        expect(imported.urls).toEqual(original.urls.length > 0 ? [original.urls[index]] : []);
+        expect(imported.notes).toBe(original.notes);
+        if (original.totp) {
+          expect(imported.totp).toBeDefined();
+          expect(imported.totp!.secret).toBe(original.totp.secret);
+          expect(imported.totp!.algorithm).toBe(original.totp.algorithm);
+          expect(imported.totp!.digits).toBe(original.totp.digits);
+          expect(imported.totp!.period).toBe(original.totp.period);
+          if (original.totp.issuer) expect(imported.totp!.issuer).toBe(original.totp.issuer);
+        } else {
+          expect(imported.totp).toBeUndefined();
+        }
+      });
+    }
+    const ssoRows = parsed.accounts.filter((account) => account.title === 'Example SSO');
+    expect(ssoRows.map((row) => row.urls[0])).toEqual(['https://example.com', 'https://sso.example.net']);
   });
 });
 

@@ -1,7 +1,6 @@
 import { toOtpAuthUri } from '../totp';
 import type { ImportedAccount, ProviderIssue, ProviderParseResult, VaultProvider } from './types';
 import {
-  csvNotes,
   fallbackTitle,
   findColumn,
   invalidUrlWarnings,
@@ -91,11 +90,16 @@ function parse(input: string): ProviderParseResult {
   return { accounts, warnings, errors, skipped, rowCount: table.rowCount };
 }
 
-function serializeRows(vault: Vault, splitUrls: boolean): string {
+/**
+ * Apple Passwords CSV has a single URL column. Accounts with multiple URLs are
+ * emitted as one row per URL, repeating Title/Username/Password/Notes/OTPAUTH
+ * unchanged. Accounts without URLs still emit one row with an empty URL.
+ */
+function serialize(vault: Vault): string {
   const rows: string[][] = [];
   for (const account of vault.accounts) {
     const otp = account.totp ? toOtpAuthUri(account.totp, account.username || account.title) : '';
-    if (splitUrls && account.urls.length > 1) {
+    if (account.urls.length > 1) {
       for (const url of account.urls) {
         rows.push([account.title, url, account.username, account.password, account.notes ?? '', otp]);
       }
@@ -105,7 +109,7 @@ function serializeRows(vault: Vault, splitUrls: boolean): string {
         account.urls[0] ?? '',
         account.username,
         account.password,
-        splitUrls ? account.notes ?? '' : csvNotes(account.notes, account.urls),
+        account.notes ?? '',
         otp,
       ]);
     }
@@ -113,24 +117,10 @@ function serializeRows(vault: Vault, splitUrls: boolean): string {
   return serializeCsv(HEADERS, rows);
 }
 
-function serialize(vault: Vault): string {
-  return serializeRows(vault, false);
-}
-
-/**
- * Split variant for testing multi-website imports: emits one row per URL with
- * Title/Username/Password/Notes/OTPAUTH repeated (notes are not augmented with
- * an Other URLs section). Accounts without URLs still emit one row with an
- * empty URL.
- */
-export function serializeAppleCsvSplit(vault: Vault): string {
-  return serializeRows(vault, true);
-}
-
 export const appleProvider: VaultProvider = {
   id: 'apple',
-  displayName: 'Apple Passwords CSV',
-  description: 'Apple Passwords 导出的 CSV（Title, URL, Username, Password, Notes, OTPAuth）。',
+  displayName: 'Apple Passwords',
+  description: 'Apple Passwords 格式（Title, URL, Username, Password, Notes, OTPAuth）；导出时多 URL 按行拆分。',
   kind: 'csv',
   accept: '.csv,text/csv',
   exportFileBase: 'crypt-apple-passwords',

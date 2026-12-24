@@ -91,8 +91,8 @@ function serialize(vault: Vault): string {
 
 export const chromeProvider: VaultProvider = {
   id: 'chrome',
-  displayName: 'Chrome / Edge CSV',
-  description: 'Chrome / Edge 密码管理器导出的 CSV（name, url, username, password, note）。不包含 TOTP。',
+  displayName: 'Chrome / Edge',
+  description: 'Chrome / Edge 密码格式（name, url, username, password, note）。不包含 TOTP。',
   kind: 'csv',
   accept: '.csv,text/csv',
   exportFileBase: 'crypt-chrome-passwords',

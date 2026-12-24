@@ -111,8 +111,8 @@ function serialize(vault: Vault): string {
 
 export const cryptProvider: VaultProvider = {
   id: 'crypt',
-  displayName: 'Crypt 备份（JSON）',
-  description: 'Crypt 自身的无损明文备份（format: crypt-backup, formatVersion: 1, Vault v3）。',
+  displayName: 'Crypt 备份',
+  description: 'Crypt 自身的无损明文备份（JSON，format: crypt-backup v1，Vault v3）。',
   kind: 'json',
   accept: '.json,application/json',
   exportFileBase: 'crypt-backup',

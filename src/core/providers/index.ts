@@ -1,11 +1,11 @@
-import { appleProvider, serializeAppleCsvSplit } from './apple';
+import { appleProvider } from './apple';
 import { chromeProvider } from './chrome';
 import { cryptProvider } from './crypt';
 import type { ProviderId, VaultProvider } from './types';
 import type { Vault } from '../schema';
 
 export type * from './types';
-export { appleProvider, chromeProvider, cryptProvider, serializeAppleCsvSplit };
+export { appleProvider, chromeProvider, cryptProvider };
 export { CRYPT_BACKUP_FORMAT, CRYPT_BACKUP_VERSION, createCryptBackup, serializeCryptBackup } from './crypt';
 
 /** Available import/export providers, in display order. */
@@ -25,7 +25,7 @@ export const EXPORT_FORMATS: readonly ExportFormat[] = [
   {
     id: cryptProvider.id,
     displayName: cryptProvider.displayName,
-    description: '完整保留 Vault v3 的明文备份',
+    description: '完整保留 Vault v3 的明文备份（JSON）',
     exportFileBase: cryptProvider.exportFileBase,
     exportExtension: cryptProvider.exportExtension,
     serialize: cryptProvider.serialize,
@@ -33,23 +33,15 @@ export const EXPORT_FORMATS: readonly ExportFormat[] = [
   {
     id: appleProvider.id,
     displayName: appleProvider.displayName,
-    description: 'Title, URL, Username, Password, Notes, OTPAuth',
+    description: 'Title, URL, Username, Password, Notes, OTPAuth；多 URL 按行拆分',
     exportFileBase: appleProvider.exportFileBase,
     exportExtension: appleProvider.exportExtension,
     serialize: appleProvider.serialize,
   },
   {
-    id: 'apple-split',
-    displayName: 'Apple Passwords CSV（按 URL 拆分）',
-    description: '每个 URL 一行，重复其余字段',
-    exportFileBase: 'crypt-apple-passwords-split',
-    exportExtension: 'csv',
-    serialize: serializeAppleCsvSplit,
-  },
-  {
     id: chromeProvider.id,
     displayName: chromeProvider.displayName,
-    description: 'name, url, username, password, note（不含 TOTP）',
+    description: 'name, url, username, password, note；不含 TOTP',
     exportFileBase: chromeProvider.exportFileBase,
     exportExtension: chromeProvider.exportExtension,
     serialize: chromeProvider.serialize,

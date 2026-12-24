@@ -67,19 +67,19 @@ usable scopes.
 
 ## 4. Providers and import planner
 
-Providers: `crypt` (Crypt backup JSON), `apple` (Apple Passwords CSV),
-`chrome` (Chrome / Edge CSV). Proton Pass was removed in 0.3.0. Each provider
+Providers: `crypt` (Crypt 备份), `apple` (Apple Passwords), `chrome` (Chrome /
+Edge). Proton Pass was removed in 0.3.0. Each provider
 implements `detect`, `parse` and `serialize`; capability flags
 (`importsTotp`, `importsTags`) tell the planner which existing fields a lossy
 format must preserve on update:
 
-- Apple/Chrome have one URL column: export writes `urls[0]` and appends extra
-  URLs under Other URLs in notes; tags are omitted. A second Apple export
-  variant (`apple-split`, `EXPORT_FORMATS`) emits one row per URL with all other
-  fields repeated and no Other URLs note, to test multi-website import behavior
-  in Apple Passwords without changing the default export.
-- Chrome CSV has no TOTP column: export omits TOTP; importing Chrome preserves
-  existing TOTP and tags on updated accounts.
+- Apple Passwords CSV has one URL column: export emits one row per URL with
+  Title/Username/Password/Notes/OTPAUTH repeated unchanged (zero-URL accounts
+  emit one empty-URL row); tags are omitted on export. Chrome / Edge has no
+  TOTP column: export writes the first URL plus extra URLs under `Other URLs:` in
+  the note and omits TOTP; importing Chrome preserves existing TOTP and tags on
+  updated accounts. Display/export names are product-level (`Crypt 备份`,
+  `Apple Passwords`, `Chrome / Edge`) rather than format-suffixed.
 - Crypt JSON is lossless and preserves account ids.
 - CSV exports are for interoperability; Crypt backup JSON is the lossless backup.
 

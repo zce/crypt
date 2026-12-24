@@ -608,7 +608,12 @@ button:disabled { cursor: not-allowed; }
 .field-grid-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .field-grid-3 { grid-template-columns: minmax(0, 0.9fr) minmax(0, 0.85fr) minmax(0, 1.1fr); }
 
+.section-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 6px; }
+.url-mode-toggle { min-height: 22px; padding: 1px 5px; font-size: 10.5px; color: var(--text-2); }
+.url-list-wrap, .url-multiline-wrap { display: flex; flex-direction: column; }
 .url-list-editor { display: flex; flex-direction: column; gap: 5px; }
+.url-multiline { min-height: 96px; padding: 6px 8px; font-size: 11px; line-height: 1.55; }
+.url-multiline-hint { margin: 4px 0 0; color: var(--text-3); font-size: 10px; line-height: 1.45; }
 .url-row { display: flex; align-items: center; gap: 5px; }
 .url-row .input { flex: 1 1 auto; min-width: 0; }
 .url-remove { flex: 0 0 auto; }
