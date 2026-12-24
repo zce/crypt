@@ -1,14 +1,64 @@
-import { appleProvider } from './apple';
+import { appleProvider, serializeAppleCsvSplit } from './apple';
 import { chromeProvider } from './chrome';
 import { cryptProvider } from './crypt';
 import type { ProviderId, VaultProvider } from './types';
+import type { Vault } from '../schema';
 
 export type * from './types';
-export { appleProvider, chromeProvider, cryptProvider };
+export { appleProvider, chromeProvider, cryptProvider, serializeAppleCsvSplit };
 export { CRYPT_BACKUP_FORMAT, CRYPT_BACKUP_VERSION, createCryptBackup, serializeCryptBackup } from './crypt';
 
 /** Available import/export providers, in display order. */
 export const PROVIDERS: readonly VaultProvider[] = [cryptProvider, appleProvider, chromeProvider];
+
+export interface ExportFormat {
+  id: string;
+  displayName: string;
+  description: string;
+  exportFileBase: string;
+  exportExtension: 'json' | 'csv';
+  serialize(vault: Vault): string;
+}
+
+/** Export choices shown in the panel menu. */
+export const EXPORT_FORMATS: readonly ExportFormat[] = [
+  {
+    id: cryptProvider.id,
+    displayName: cryptProvider.displayName,
+    description: '完整保留 Vault v3 的明文备份',
+    exportFileBase: cryptProvider.exportFileBase,
+    exportExtension: cryptProvider.exportExtension,
+    serialize: cryptProvider.serialize,
+  },
+  {
+    id: appleProvider.id,
+    displayName: appleProvider.displayName,
+    description: 'Title, URL, Username, Password, Notes, OTPAuth',
+    exportFileBase: appleProvider.exportFileBase,
+    exportExtension: appleProvider.exportExtension,
+    serialize: appleProvider.serialize,
+  },
+  {
+    id: 'apple-split',
+    displayName: 'Apple Passwords CSV（按 URL 拆分）',
+    description: '每个 URL 一行，重复其余字段',
+    exportFileBase: 'crypt-apple-passwords-split',
+    exportExtension: 'csv',
+    serialize: serializeAppleCsvSplit,
+  },
+  {
+    id: chromeProvider.id,
+    displayName: chromeProvider.displayName,
+    description: 'name, url, username, password, note（不含 TOTP）',
+    exportFileBase: chromeProvider.exportFileBase,
+    exportExtension: chromeProvider.exportExtension,
+    serialize: chromeProvider.serialize,
+  },
+];
+
+export function getExportFormat(id: string): ExportFormat | undefined {
+  return EXPORT_FORMATS.find((format) => format.id === id);
+}
 
 export const AUTO_DETECT_THRESHOLD = 0.6;
 

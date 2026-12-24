@@ -379,7 +379,7 @@ button:disabled { cursor: not-allowed; }
   top: calc(100% + 5px);
   right: 0;
   z-index: 40;
-  width: 276px;
+  width: 304px;
   padding: 4px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -907,7 +907,7 @@ button:disabled { cursor: not-allowed; }
   .header-actions .btn { flex: 1 1 auto; }
   .menu-wrap { flex: 1 1 auto; }
   .menu-wrap .btn-export { width: 100%; }
-  .export-menu { right: auto; left: 0; width: min(276px, calc(100vw - 24px)); }
+  .export-menu { right: auto; left: 0; width: min(304px, calc(100vw - 24px)); }
   .field-grid-3, .field-grid-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .field-grid-3 .field:last-child { grid-column: 1 / -1; margin-bottom: 0; }
   .editor-form { padding-left: 12px; padding-right: 12px; }

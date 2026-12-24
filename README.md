@@ -27,6 +27,9 @@ English.
     import; also accepts raw Vault v3 JSON).
   - **Apple Passwords CSV** — `Title,URL,Username,Password,Notes,OTPAUTH`
     (import and export; extra URLs appended to Notes; tags omitted on export).
+    A second export variant **Apple Passwords CSV（按 URL 拆分）** writes one row per
+    URL with Title/Username/Password/Notes/OTPAUTH repeated (no Notes rewrite),
+    for testing how Apple Passwords imports multi-website logins.
   - **Chrome / Edge CSV** — `name,url,username,password,note` (import and
     export; Chrome exports cannot carry TOTP, so TOTP is omitted on export and
     preserved on update when importing Chrome CSV).
@@ -137,11 +140,14 @@ is committed.
   Review counts, titles and issues, then confirm to write the validated next
   vault in one IndexedDB replacement. Files with errors, empty files or no-op
   re-imports cannot be committed.
-- **导出:** menu offers Crypt 备份（JSON）, Apple Passwords CSV and Chrome / Edge
-  CSV. All exported files are plaintext; Apple/Chrome CSV are lossy (tags omitted,
-  single URL written with extra URLs appended under `Other URLs:` in notes; Chrome
-  has no TOTP column and its export notes that). Use Crypt JSON for lossless
-  backups.
+- **导出:** menu offers Crypt 备份（JSON）, Apple Passwords CSV, Apple Passwords
+  CSV（按 URL 拆分） and Chrome / Edge CSV. All exported files are plaintext;
+  Apple/Chrome CSV are lossy (tags omitted; normal Apple/Chrome export writes only
+  the first URL and appends extras under `Other URLs:` in notes; Chrome has no
+  TOTP column). The Apple split variant emits one row per URL with the other
+  fields repeated (accounts without URLs still emit one empty-URL row), so every
+  site has its own URL column; whether Apple merges or duplicates those rows on
+  import depends on Apple's importer. Use Crypt JSON for lossless backups.
 - **Import merge rules:** see `src/core/import/planner.ts` and
   [`docs/DESIGN.md`](docs/DESIGN.md). In short: same derived site + username +
   title updates in place; identical rows count as 未变化; different titles at
@@ -284,7 +290,9 @@ escaped quotes, multi-line fields; malformed quoting blocks import).
   by the browser.
 - Import merge key (site + username + title) is heuristic; same site/username
   with different titles stay separate, and a renamed title imports as a new
-  account. CSV exports are lossy for tags/TOTP (Chrome) and multi-URL structure.
+  account. CSV exports are lossy for tags/TOTP (Chrome) and multi-URL structure;
+  the Apple split export repeats fields per URL and may create separate entries
+  or duplicates in Apple Passwords depending on its importer.
 - Legacy migration drops 0.2.x provenance/import history by schema design; old
   encrypted 0.1 data is not migrated.
 - TOTP: SHA1/SHA256/SHA512, 6–8 digits, 1–3600 s; no HOTP/Steam custom alphabet.
@@ -367,7 +375,7 @@ Fixtures are synthetic with no real credentials; never commit real exports.
 Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
 45**:
 
-- **Production panel flow — 41 browser checks passed:** empty production state
+- **Production panel flow — 42 browser checks passed:** empty production state
   (no prototype reset), Apple CSV import preview → 5 accounts persisted as v3 in
   IndexedDB and grouped by derived site (imported URLs canonicalized to origins),
   reload persistence, edit (tag/note/second origin URL/password reveal) saved to
@@ -380,7 +388,9 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   removes account/UI without opening the editor), editor delete still works,
   clear-vault double confirmation (cancel on first/second dialog keeps data;
   confirming both clears IndexedDB, resets UI to empty state, disables the
-  clear button), zero page errors and zero external requests.
+  clear button), Apple split CSV export (6 rows for 5 accounts, two Example Forum
+  rows with separate URLs, repeated fields, no Other URLs note, distinct filename),
+  zero page errors and zero external requests.
 - **Scroll and batch flow — 16 browser checks passed:** with 40 seeded accounts in a
   short viewport, row columns align with the new checkbox column; deleting a row
   keeps `scrollTop` (620 → 620); a full page reload restores the saved scroll

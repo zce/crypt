@@ -11,7 +11,7 @@ import type { Account, TotpSecret, Vault } from '../core/schema';
 import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri, parseTotpValue, toOtpAuthUri } from '../core/totp';
 import { buildImportPreview } from '../core/import/planner';
 import type { ImportPreview } from '../core/import/planner';
-import { PROVIDERS, autoDetectProvider } from '../core/providers';
+import { EXPORT_FORMATS, PROVIDERS, autoDetectProvider, getExportFormat } from '../core/providers';
 import type { ProviderId, VaultProvider } from '../core/providers';
 import { clearStoredVault, readStoredVault, writeStoredVault } from '../core/storage/idb';
 import { icon } from './icons';
@@ -2011,21 +2011,15 @@ async function deleteCurrentAccount(): Promise<void> {
   await deleteAccountById(editor.accountId);
 }
 
-const EXPORT_DESCRIPTIONS: Record<ProviderId, string> = {
-  crypt: '完整保留 Vault v3 的明文备份',
-  apple: 'Title, URL, Username, Password, Notes, OTPAuth',
-  chrome: 'name, url, username, password, note（不含 TOTP）',
-};
-
-function exportVaultWithProvider(providerId: ProviderId): void {
+function exportVaultWithFormat(formatId: string): void {
   closeExportMenu();
   try {
-    const provider = PROVIDERS.find((entry) => entry.id === providerId);
-    if (!provider) throw new Error('未知的导出格式');
-    const content = provider.serialize(state.vault);
-    const mime = provider.exportExtension === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8';
-    downloadFile(provider.exportFileBase + '-' + exportStamp(new Date()) + '.' + provider.exportExtension, content, mime);
-    showToast('已导出 ' + provider.displayName + '（明文文件，请妥善保管）', 'success');
+    const format = getExportFormat(formatId);
+    if (!format) throw new Error('未知的导出格式');
+    const content = format.serialize(state.vault);
+    const mime = format.exportExtension === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8';
+    downloadFile(format.exportFileBase + '-' + exportStamp(new Date()) + '.' + format.exportExtension, content, mime);
+    showToast('已导出 ' + format.displayName + '（明文文件，请妥善保管）', 'success');
   } catch (error) {
     showToast('导出失败：' + (error instanceof Error ? error.message : '未知错误'), 'error');
   }
@@ -2300,22 +2294,22 @@ function buildShell(): void {
   exportMenuEl = h(
     'div',
     { class: 'export-menu', role: 'menu', 'aria-label': '导出选项' },
-    ...PROVIDERS.map((provider) =>
+    ...EXPORT_FORMATS.map((format) =>
       h(
         'button',
         {
           type: 'button',
           class: 'export-item',
           role: 'menuitem',
-          dataset: { exportProvider: provider.id },
-          onclick: () => exportVaultWithProvider(provider.id),
+          dataset: { exportProvider: format.id },
+          onclick: () => exportVaultWithFormat(format.id),
         },
-        h('span', { class: 'export-item-icon' }, icon(provider.id === 'crypt' ? 'key' : 'download', 16)),
+        h('span', { class: 'export-item-icon' }, icon(format.id === 'crypt' ? 'key' : 'download', 16)),
         h(
           'span',
           { class: 'export-item-text' },
-          h('span', { class: 'export-item-title' }, provider.displayName),
-          h('span', { class: 'export-item-desc' }, EXPORT_DESCRIPTIONS[provider.id]),
+          h('span', { class: 'export-item-title' }, format.displayName),
+          h('span', { class: 'export-item-desc' }, format.description),
         ),
       ),
     ),

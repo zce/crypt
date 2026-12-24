@@ -14,7 +14,7 @@ import {
   serializeCsv,
 } from './shared';
 import { normalizeAccountUrl } from '../schema';
-import type { Account, Vault } from '../schema';
+import type { Vault } from '../schema';
 
 const HEADERS = ['Title', 'URL', 'Username', 'Password', 'Notes', 'OTPAUTH'] as const;
 const COLUMNS = {
@@ -91,19 +91,40 @@ function parse(input: string): ProviderParseResult {
   return { accounts, warnings, errors, skipped, rowCount: table.rowCount };
 }
 
-function serialize(vault: Vault): string {
-  const rows = vault.accounts.map((account: Account) => {
+function serializeRows(vault: Vault, splitUrls: boolean): string {
+  const rows: string[][] = [];
+  for (const account of vault.accounts) {
     const otp = account.totp ? toOtpAuthUri(account.totp, account.username || account.title) : '';
-    return [
-      account.title,
-      account.urls[0] ?? '',
-      account.username,
-      account.password,
-      csvNotes(account.notes, account.urls),
-      otp,
-    ];
-  });
+    if (splitUrls && account.urls.length > 1) {
+      for (const url of account.urls) {
+        rows.push([account.title, url, account.username, account.password, account.notes ?? '', otp]);
+      }
+    } else {
+      rows.push([
+        account.title,
+        account.urls[0] ?? '',
+        account.username,
+        account.password,
+        splitUrls ? account.notes ?? '' : csvNotes(account.notes, account.urls),
+        otp,
+      ]);
+    }
+  }
   return serializeCsv(HEADERS, rows);
+}
+
+function serialize(vault: Vault): string {
+  return serializeRows(vault, false);
+}
+
+/**
+ * Split variant for testing multi-website imports: emits one row per URL with
+ * Title/Username/Password/Notes/OTPAUTH repeated (notes are not augmented with
+ * an Other URLs section). Accounts without URLs still emit one row with an
+ * empty URL.
+ */
+export function serializeAppleCsvSplit(vault: Vault): string {
+  return serializeRows(vault, true);
 }
 
 export const appleProvider: VaultProvider = {

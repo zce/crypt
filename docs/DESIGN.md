@@ -74,7 +74,10 @@ implements `detect`, `parse` and `serialize`; capability flags
 format must preserve on update:
 
 - Apple/Chrome have one URL column: export writes `urls[0]` and appends extra
-  URLs under Other URLs in notes; tags are omitted.
+  URLs under Other URLs in notes; tags are omitted. A second Apple export
+  variant (`apple-split`, `EXPORT_FORMATS`) emits one row per URL with all other
+  fields repeated and no Other URLs note, to test multi-website import behavior
+  in Apple Passwords without changing the default export.
 - Chrome CSV has no TOTP column: export omits TOTP; importing Chrome preserves
   existing TOTP and tags on updated accounts.
 - Crypt JSON is lossless and preserves account ids.
