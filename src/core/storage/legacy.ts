@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { Account, Vault } from '../schema';
 import { VAULT_SCHEMA_VERSION, validateVault } from '../schema';
 
@@ -15,9 +16,9 @@ export function migrateLegacyPayload(raw: unknown): Vault | null {
   const ids = new Set<string>();
   const accounts: Account[] = [];
   raw.items.forEach((entry, index) => {
-    if (!isRecord(entry)) throw new Error('旧版保险库条目格式无效。');
+    if (!isRecord(entry)) throw new Error(t('core.storage.legacy_entry_format'));
     if (typeof entry.title !== 'string' || typeof entry.username !== 'string' || typeof entry.password !== 'string') {
-      throw new Error('旧版保险库条目缺少账号信息。');
+      throw new Error(t('core.storage.legacy_missing'));
     }
     let id = typeof entry.id === 'string' && entry.id.trim() !== '' ? entry.id.trim() : 'legacy-' + (index + 1);
     while (ids.has(id)) id = 'legacy-' + (index + 1) + '-' + Math.random().toString(36).slice(2, 8);

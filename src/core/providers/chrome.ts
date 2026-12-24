@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { normalizeAccountUrl } from '../schema';
 import type { Account, Vault } from '../schema';
 import type { ImportedAccount, ProviderIssue, ProviderParseResult, VaultProvider } from './types';
@@ -42,7 +43,7 @@ function parse(input: string): ProviderParseResult {
   const warnings: ProviderIssue[] = [...csvWarnings];
   const accounts: ImportedAccount[] = [];
   if (table.headers.length === 0) {
-    if (csvErrors.length === 0) errors.push(issue('error', 'empty_file', '文件为空。'));
+    if (csvErrors.length === 0) errors.push(issue('error', 'empty_file', t('core.provider.empty_file')));
     return { accounts, warnings, errors, skipped: 0, rowCount: table.rowCount };
   }
   const columns = resolveColumns(table.headers);
@@ -91,8 +92,12 @@ function serialize(vault: Vault): string {
 
 export const chromeProvider: VaultProvider = {
   id: 'chrome',
-  displayName: 'Chrome / Edge',
-  description: 'Chrome / Edge 密码格式（name, url, username, password, note）。不包含 TOTP。',
+  get displayName() {
+    return t('provider.chrome.name');
+  },
+  get description() {
+    return t('provider.chrome.desc');
+  },
   kind: 'csv',
   accept: '.csv,text/csv',
   exportFileBase: 'crypt-chrome-passwords',

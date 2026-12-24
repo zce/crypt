@@ -27,6 +27,24 @@
   const MSG_GET_MATCHES = 'CRYPT_GET_MATCHES';
   const MSG_GET_OTP = 'CRYPT_GET_OTP';
 
+  type UiLocale = 'zh' | 'en';
+
+  function initialUiLocale(): UiLocale {
+    try {
+      const uiLanguage = chrome.i18n?.getUILanguage?.() ?? '';
+      if (uiLanguage.trim() !== '') return uiLanguage.trim().toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    } catch {
+      // Fall through to navigator languages outside an extension context.
+    }
+    const language = navigator.languages?.[0] || navigator.language || 'en';
+    return language.trim().toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  }
+
+  let uiLocale: UiLocale = initialUiLocale();
+  function tr(zh: string, en: string): string {
+    return uiLocale === 'zh' ? zh : en;
+  }
+
   const USERNAME_HINT = /user|email|e-mail|login|account|identifier|phone|mobile|telephone|\btel\b|用户名|邮箱|账号|帐号|手机|电话/;
   const OTP_HINT = /one-time-code|otp|totp|2fa|mfa|two.?factor|verif|passcode|security.?code|auth.?code|code|验证码|校验码|动态码|安全码|两步验证|双重验证/;
   const NOISY_HINT = /search|query|coupon|promo|newsletter|subscribe|captcha|country|postal|zip|cvv|cvc|invite|搜索|优惠|订阅|国家|邮编|邀请/;
@@ -186,6 +204,8 @@
               hasTotp: Boolean(record.hasTotp),
             });
           }
+          const requestedLocale = (response as { locale?: unknown } | null)?.locale;
+          if (requestedLocale === 'zh' || requestedLocale === 'en') uiLocale = requestedLocale;
           credentialCount = matches.length;
           return matches;
         })
@@ -444,7 +464,7 @@
   }
 
   function ensureDatalist(matches: Credential[], target: HTMLInputElement): void {
-    const renderKey = matches
+    const renderKey = uiLocale + '\u0003' + matches
       .map((entry) => [entry.id, entry.title, entry.username, entry.hasTotp ? '1' : '0'].join('\u0001'))
       .join('\u0002');
     if (datalistEl && datalistEl.isConnected && datalistInput === target && datalistOwnerKey === renderKey) return;
@@ -465,10 +485,10 @@
     datalistOptionMap = new Map();
     const used = new Set<string>();
     for (const credential of matches) {
-      const title = credential.title.trim() || credential.username.trim() || '未命名账号';
+      const title = credential.title.trim() || credential.username.trim() || tr('未命名账号', 'Untitled account');
       let display = title;
       if (used.has(display.toLowerCase())) {
-        const suffix = credential.username.trim() || '无用户名';
+        const suffix = credential.username.trim() || tr('无用户名', 'No username');
         display = title + ' · ' + suffix;
         let suffixIndex = 2;
         while (used.has(display.toLowerCase())) {
@@ -484,7 +504,7 @@
         ? credential.username + (credential.hasTotp ? ' · TOTP' : '')
         : credential.hasTotp
           ? 'TOTP'
-          : '无用户名';
+          : tr('无用户名', 'No username');
       datalistEl.appendChild(option);
       datalistOptionMap.set(value, credential.id);
     }

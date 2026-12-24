@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { accountHosts, primarySiteKey, SchemaError, validateVault } from '../schema';
 import type { Account, Vault } from '../schema';
 import { normalizeAccountUrl } from '../schema';
@@ -161,10 +162,10 @@ export function buildImportPreview(options: ImportPreviewOptions): ImportPreview
     blockReason: reason,
   });
   if (parsed.errors.some((entry) => entry.level === 'error')) {
-    return blocked('文件存在错误，无法导入。');
+    return blocked(t('core.planner.file_errors'));
   }
   if (parsed.accounts.length === 0) {
-    return blocked('没有可导入的有效账号。');
+    return blocked(t('core.planner.no_valid_accounts'));
   }
 
   const generateId = options.generateId ?? (() => 'acct-' + globalThis.crypto.randomUUID());
@@ -261,7 +262,7 @@ export function buildImportPreview(options: ImportPreviewOptions): ImportPreview
       else batchByIdentity.set(identity, [nextIndex]);
     }
   } catch (error) {
-    blockedReason = error instanceof Error ? error.message : '合并导入内容时出错。';
+    blockedReason = error instanceof Error ? error.message : t('core.planner.merge_error');
   }
   if (blockedReason) return blocked(blockedReason);
 
@@ -269,13 +270,13 @@ export function buildImportPreview(options: ImportPreviewOptions): ImportPreview
   try {
     nextVault = validateVault({ schemaVersion: 3, accounts });
   } catch (error) {
-    const detail = error instanceof SchemaError ? error.message : '格式无效';
-    return blocked('导入后的保险库校验失败：' + detail);
+    const detail = error instanceof SchemaError ? error.message : t('common.invalidFormat');
+    return blocked(t('core.planner.invalid_vault', { detail }));
   }
   const added = addedIds.size;
   const updated = updatedIds.size;
   if (added === 0 && updated === 0) {
-    const reason = unchanged > 0 ? '所有账号均已存在，没有需要新增或更新的内容。' : '没有可导入的账号。';
+    const reason = unchanged > 0 ? t('core.planner.no_changes') : t('core.planner.no_accounts');
     return {
       ...base,
       added,

@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 export interface CsvSyntaxIssue {
   code: string;
   message: string;
@@ -115,13 +117,13 @@ export function parseCsvRecords(input: string): CsvSyntaxResult {
         if (!closed) {
           errors.push({
             code: 'unterminated_quote',
-            message: '引号未闭合（缺少结束引号）',
+            message: t('core.csv.unterminated_quote'),
             line: recordLine,
           });
         } else if (index < length && text[index] !== ',' && text[index] !== '\r' && text[index] !== '\n') {
           errors.push({
             code: 'unexpected_char_after_quote',
-            message: '引号字段结束后存在多余字符',
+            message: t('core.csv.trailing_chars'),
             line: recordLine,
           });
           // Keep the remaining text in the field so the record can still be inspected.
@@ -137,7 +139,7 @@ export function parseCsvRecords(input: string): CsvSyntaxResult {
           if (!quotedField && ch === '"') {
             errors.push({
               code: 'unexpected_quote',
-              message: '未加引号的字段中出现引号',
+              message: t('core.csv.stray_quote'),
               line: recordLine,
             });
           }
@@ -183,7 +185,7 @@ export function parseCsv(input: string): CsvTable {
   const warnings: CsvSyntaxIssue[] = [];
 
   if (syntax.records.length === 0) {
-    errors.push({ code: 'empty_csv', message: 'CSV 文件为空', line: 1 });
+    errors.push({ code: 'empty_csv', message: t('core.csv.empty_csv'), line: 1 });
     return { headers: [], rawHeaders: [], records: [], rowCount: 0, sampleRows: [], errors, warnings };
   }
 
@@ -198,7 +200,7 @@ export function parseCsv(input: string): CsvTable {
     if (!normalized) {
       warnings.push({
         code: 'empty_header',
-        message: `第 ${columnIndex + 1} 列的列名为空，已忽略该列`,
+        message: t('core.csv.empty_header', { column: columnIndex + 1 }),
         line: headerRecord.line,
       });
       return;
@@ -206,7 +208,7 @@ export function parseCsv(input: string): CsvTable {
     if (seen.has(normalized)) {
       warnings.push({
         code: 'duplicate_header',
-        message: `列名 "${rawHeader}" 重复，仅使用第一列`,
+        message: t('core.csv.duplicate_header', { name: rawHeader }),
         line: headerRecord.line,
       });
       return;
@@ -217,7 +219,7 @@ export function parseCsv(input: string): CsvTable {
   });
 
   if (headers.length === 0) {
-    errors.push({ code: 'missing_header', message: '未找到有效表头', line: headerRecord.line });
+    errors.push({ code: 'missing_header', message: t('core.csv.missing_header'), line: headerRecord.line });
     return { headers: [], rawHeaders, records: [], rowCount: 0, sampleRows: [], errors, warnings };
   }
 
@@ -229,7 +231,7 @@ export function parseCsv(input: string): CsvTable {
     if (raw.cells.length > rawHeaders.length) {
       warnings.push({
         code: 'extra_cells',
-        message: `数据第 ${rowNumber} 行多出 ${raw.cells.length - rawHeaders.length} 个单元格，已忽略`,
+        message: t('core.csv.extra_cells', { row: rowNumber, count: raw.cells.length - rawHeaders.length }),
         line: raw.line,
       });
     }

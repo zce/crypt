@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { toOtpAuthUri } from '../totp';
 import type { ImportedAccount, ProviderIssue, ProviderParseResult, VaultProvider } from './types';
 import {
@@ -50,7 +51,7 @@ function parse(input: string): ProviderParseResult {
   const warnings: ProviderIssue[] = [...csvWarnings];
   const accounts: ImportedAccount[] = [];
   if (table.headers.length === 0) {
-    if (csvErrors.length === 0) errors.push(issue('error', 'empty_file', '文件为空。'));
+    if (csvErrors.length === 0) errors.push(issue('error', 'empty_file', t('core.provider.empty_file')));
     return { accounts, warnings, errors, skipped: 0, rowCount: table.rowCount };
   }
   const columns = resolveColumns(table.headers);
@@ -119,8 +120,12 @@ function serialize(vault: Vault): string {
 
 export const appleProvider: VaultProvider = {
   id: 'apple',
-  displayName: 'Apple Passwords',
-  description: 'Apple Passwords 格式（Title, URL, Username, Password, Notes, OTPAuth）；导出时多 URL 按行拆分。',
+  get displayName() {
+    return t('provider.apple.name');
+  },
+  get description() {
+    return t('provider.apple.desc');
+  },
   kind: 'csv',
   accept: '.csv,text/csv',
   exportFileBase: 'crypt-apple-passwords',

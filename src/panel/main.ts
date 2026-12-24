@@ -4,16 +4,23 @@ import {
   groupAccountsBySite,
   primarySiteKey,
   SchemaError,
-  UNGROUPED_LABEL,
   validateVault,
 } from '../core/schema';
+import { detectBrowserLanguage, plural, resolveLocale, setLocale, t } from '../core/i18n';
+import type { LocalePreference, MessageKey, Vars } from '../core/i18n';
 import type { Account, TotpSecret, Vault } from '../core/schema';
 import { generateTotpNow, normalizeTotpConfig, parseOtpAuthUri, parseTotpValue, toOtpAuthUri } from '../core/totp';
 import { buildImportPreview } from '../core/import/planner';
 import type { ImportPreview } from '../core/import/planner';
 import { EXPORT_FORMATS, PROVIDERS, autoDetectProvider, getExportFormat } from '../core/providers';
 import type { ProviderId, VaultProvider } from '../core/providers';
-import { clearStoredVault, readStoredVault, writeStoredVault } from '../core/storage/idb';
+import {
+  clearStoredVault,
+  readStoredLocalePreference,
+  readStoredVault,
+  writeStoredLocalePreference,
+  writeStoredVault,
+} from '../core/storage/idb';
 import { icon } from './icons';
 import { encodeQr, qrDarkPath } from './qr';
 import { decodeQrImageData } from './qr-decode';
@@ -75,12 +82,17 @@ interface AccountDraft {
   totpAccount: string;
 }
 
+interface EditorError {
+  key: MessageKey;
+  vars?: Vars;
+}
+
 interface EditorState {
   mode: 'create' | 'edit';
   accountId: string | null;
   draft: AccountDraft;
   dirty: boolean;
-  error: string | null;
+  error: EditorError | null;
   showPassword: boolean;
 }
 
@@ -125,6 +137,7 @@ let modalRootEl: HTMLElement;
 let toastRootEl: HTMLElement;
 let toastTimer: number | undefined;
 let totpTicker: number | undefined;
+let localePreference: LocalePreference = 'auto';
 
 const MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024;
 const SCROLL_STORAGE_KEY = 'crypt.panel.scrollTop';
@@ -212,16 +225,23 @@ function candidateFromDraft(draft: AccountDraft, id: string): Account {
   };
 }
 
-function friendlySaveError(error: unknown): string {
-  const message = error instanceof SchemaError ? error.message : '保存失败，请检查输入。';
-  if (message.includes('.title')) return '请填写账号标题。';
-  if (message.includes('.urls') && message.includes('duplicate entry')) return 'URL 列表里有重复地址，请合并后再保存。';
+function editorErrorText(error: EditorError): string {
+  return t(error.key, error.vars);
+}
+
+function friendlySaveError(error: unknown): EditorError {
+  const message = error instanceof SchemaError ? error.message : t('errors.invalidInput');
+  if (message.includes('.title')) return { key: 'errors.titleRequired' };
+  if (message.includes('.urls') && message.includes('duplicate entry')) return { key: 'errors.duplicateUrl' };
   if (message.includes('.totp')) {
     const detail = message.split(': ').slice(1).join(': ') || message;
-    return 'TOTP 配置有误：' + detail.replace('secret: expected a non-empty string', 'secret 不能为空');
+    return {
+      key: 'errors.totpInvalid',
+      vars: { detail: detail.replace('secret: expected a non-empty string', t('errors.secretEmpty')) },
+    };
   }
   const detail = message.split(': ').slice(1).join(': ');
-  return '保存失败：' + (detail || message);
+  return { key: 'errors.saveFailedDetail', vars: { detail: detail || message } };
 }
 
 function exportStamp(date: Date): string {
@@ -282,7 +302,7 @@ function openDialog(options: DialogOptions): Promise<boolean> {
     document.addEventListener('keydown', onKeyDown, true);
     const cancelButton = options.cancelLabel === null
       ? null
-      : h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => close(false) }, options.cancelLabel ?? '取消');
+      : h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => close(false) }, options.cancelLabel ?? t('common.cancel'));
     const confirmButton = h(
       'button',
       { type: 'button', class: 'btn ' + (options.danger ? 'btn-danger' : 'btn-primary'), onclick: () => close(true) },
@@ -385,18 +405,23 @@ function updateHeader(): void {
   const accounts = state.vault.accounts;
   const scoped = getScopedAccounts();
   const visible = applySearch(scoped);
-  let title = '所有账号';
-  let subtitle = accounts.length + ' 个账号 · ' + groupAccountsBySite(accounts).length + ' 个分组';
+  let title = t('sidebar.allAccounts');
+  let subtitle =
+    plural('count.account.one', 'count.account.many', accounts.length) +
+    ' · ' +
+    plural('count.group.one', 'count.group.many', groupAccountsBySite(accounts).length);
   if (state.filter.type === 'site') {
-    title = state.filter.domain ?? UNGROUPED_LABEL;
-    subtitle = scoped.length + ' 个账号';
+    title = state.filter.domain ?? t('common.ungrouped');
+    subtitle = plural('count.account.one', 'count.account.many', scoped.length);
   } else if (state.filter.type === 'tag') {
     title = '#' + state.filter.tag;
-    subtitle = '标签 · ' + scoped.length + ' 个账号';
+    subtitle = t('tags.subtitle', { accounts: plural('count.account.one', 'count.account.many', scoped.length) });
   }
   titleEl.textContent = title;
   subtitleEl.textContent = subtitle;
-  resultCountEl.textContent = state.query.trim() !== '' ? '显示 ' + visible.length + ' / ' + scoped.length + ' 个账号' : scoped.length + ' 个账号';
+  resultCountEl.textContent = state.query.trim() !== ''
+    ? t('result.showing', { visible: visible.length, accounts: plural('count.account.one', 'count.account.many', scoped.length) })
+    : plural('count.account.one', 'count.account.many', scoped.length);
   searchClearEl.classList.toggle('hidden', state.query === '');
 }
 
@@ -412,11 +437,11 @@ function renderSidebar(): void {
       'div',
       { class: 'sidebar-brand' },
       h('span', { class: 'brand-mark' }, icon('shield', 21)),
-      h('div', { class: 'brand-text' }, h('div', { class: 'brand-name' }, 'Crypt'), h('div', { class: 'brand-sub' }, '管理面板')),
+      h('div', { class: 'brand-text' }, h('div', { class: 'brand-name' }, 'Crypt'), h('div', { class: 'brand-sub' }, t('sidebar.subtitle'))),
     ),
   );
 
-  const nav = h('nav', { class: 'sidebar-nav', 'aria-label': '保险库导航' });
+  const nav = h('nav', { class: 'sidebar-nav', 'aria-label': t('sidebar.navAria') });
   const allItem = h(
     'button',
     {
@@ -426,15 +451,16 @@ function renderSidebar(): void {
       onclick: () => setFilter({ type: 'all' }),
     },
     h('span', { class: 'nav-icon' }, icon('key', 16)),
-    h('span', { class: 'nav-label' }, '所有账号'),
+    h('span', { class: 'nav-label' }, t('sidebar.allAccounts')),
     h('span', { class: 'nav-count' }, String(accounts.length)),
   );
   nav.appendChild(allItem);
 
-  nav.appendChild(h('div', { class: 'nav-heading' }, '站点'));
-  if (groups.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, '暂无站点'));
+  nav.appendChild(h('div', { class: 'nav-heading' }, t('sidebar.sites')));
+  if (groups.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, t('sidebar.noSites')));
   for (const group of groups) {
     const domain = group.domain;
+    const label = domain ?? t('common.ungrouped');
     const active = state.filter.type === 'site' && state.filter.domain === domain;
     nav.appendChild(
       h(
@@ -443,18 +469,18 @@ function renderSidebar(): void {
           type: 'button',
           class: 'nav-item nav-sub' + (active ? ' active' : ''),
           dataset: { filterType: 'site', filterValue: domain ?? '__ungrouped__' },
-          title: group.label,
+          title: label,
           onclick: () => setFilter({ type: 'site', domain }),
         },
         h('span', { class: 'nav-icon' }, icon('globe', 14)),
-        h('span', { class: 'nav-label' }, group.label),
+        h('span', { class: 'nav-label' }, label),
         h('span', { class: 'nav-count' }, String(group.accounts.length)),
       ),
     );
   }
 
-  nav.appendChild(h('div', { class: 'nav-heading' }, '标签'));
-  if (tags.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, '暂无标签'));
+  nav.appendChild(h('div', { class: 'nav-heading' }, t('sidebar.tags')));
+  if (tags.length === 0) nav.appendChild(h('div', { class: 'nav-empty' }, t('sidebar.noTags')));
   for (const entry of tags) {
     const active = state.filter.type === 'tag' && state.filter.tag === entry.tag;
     nav.appendChild(
@@ -484,22 +510,44 @@ function renderSidebar(): void {
   });
   nav.scrollTop = previousScroll;
 
+  const languageSelect = h(
+    'select',
+    {
+      class: 'select language-select',
+      id: 'language-select',
+      'aria-label': t('language.selectAria'),
+      onchange: (event: Event) => {
+        void changeLocalePreference((event.target as HTMLSelectElement).value as LocalePreference);
+      },
+    },
+    h('option', { value: 'auto', selected: localePreference === 'auto' }, t('language.auto')),
+    h('option', { value: 'zh', selected: localePreference === 'zh' }, t('language.zh')),
+    h('option', { value: 'en', selected: localePreference === 'en' }, t('language.en')),
+  ) as HTMLSelectElement;
+
   sidebarEl.appendChild(
     h(
       'div',
       { class: 'sidebar-footer' },
-      h('p', { class: 'sidebar-note' }, '数据以明文保存在本地 IndexedDB，不联网；请妥善保管导出的明文文件。'),
+      h(
+        'div',
+        { class: 'sidebar-language' },
+        icon('globe', 13),
+        h('label', { class: 'language-label', for: 'language-select' }, t('language.label')),
+        languageSelect,
+      ),
+      h('p', { class: 'sidebar-note' }, t('sidebar.note')),
       h(
         'button',
         {
           type: 'button',
           class: 'sidebar-clear',
-          title: '删除本地保险库中的全部账号（需两次确认）',
+          title: t('sidebar.clearTitle'),
           disabled: state.vault.accounts.length === 0,
           onclick: () => void clearVault(),
         },
         icon('trash', 12),
-        '清空保险库',
+        t('sidebar.clear'),
       ),
     ),
   );
@@ -507,9 +555,9 @@ function renderSidebar(): void {
 
 function buildHostChips(account: Account): HTMLElement {
   const hosts = accountHosts(account);
-  const wrap = h('div', { class: 'host-chips', title: account.urls.length > 0 ? account.urls.join('\n') : '无 URL' });
+  const wrap = h('div', { class: 'host-chips', title: account.urls.length > 0 ? account.urls.join('\n') : t('common.noUrl') });
   if (hosts.length === 0) {
-    wrap.appendChild(h('span', { class: 'muted' }, '无 URL'));
+    wrap.appendChild(h('span', { class: 'muted' }, t('common.noUrl')));
     return wrap;
   }
   const visible = hosts.length > 2 ? hosts.slice(0, 2) : hosts;
@@ -530,20 +578,20 @@ function buildAccountRow(account: Account, selected: boolean): HTMLElement {
     role: 'button',
     tabindex: '0',
     dataset: { accountId: account.id },
-    'aria-label': '编辑账号 ' + account.title,
+    'aria-label': t('row.editAria', { title: account.title }),
   });
   const checkbox = h('input', {
     type: 'checkbox',
     class: 'row-check',
     checked: selected,
-    'aria-label': '选择账号 ' + account.title,
+    'aria-label': t('row.selectAria', { title: account.title }),
     onchange: (event: Event) => {
       setAccountSelected(account.id, (event.target as HTMLInputElement).checked);
     },
   });
   const selectCell = h(
     'label',
-    { class: 'row-select', title: '选择账号', onclick: (event: Event) => event.stopPropagation() },
+    { class: 'row-select', title: t('row.selectTitle'), onclick: (event: Event) => event.stopPropagation() },
     checkbox,
   );
   const open = (): void => {
@@ -577,15 +625,15 @@ function buildAccountRow(account: Account, selected: boolean): HTMLElement {
 
   const usernameCell = h(
     'div',
-    { class: 'row-cell row-username', title: account.username || '（空）' },
-    h('span', { class: 'cell-label' }, '用户名'),
-    h('span', { class: 'cell-value' + (account.username ? '' : ' muted') }, account.username || '（空）'),
+    { class: 'row-cell row-username', title: account.username || t('common.emptyValue') },
+    h('span', { class: 'cell-label' }, t('row.usernameLabel')),
+    h('span', { class: 'cell-value' + (account.username ? '' : ' muted') }, account.username || t('common.emptyValue')),
   );
 
   const hostsCell = h(
     'div',
     { class: 'row-cell row-hosts' },
-    h('span', { class: 'cell-label' }, '站点'),
+    h('span', { class: 'cell-label' }, t('row.hostsLabel')),
     buildHostChips(account),
   );
 
@@ -594,8 +642,8 @@ function buildAccountRow(account: Account, selected: boolean): HTMLElement {
     {
       type: 'button',
       class: 'icon-button row-edit',
-      title: '编辑账号',
-      'aria-label': '编辑 ' + account.title,
+      title: t('row.editTitle'),
+      'aria-label': t('row.editAriaShort', { title: account.title }),
       onclick: (event: Event) => {
         event.stopPropagation();
         open();
@@ -608,8 +656,8 @@ function buildAccountRow(account: Account, selected: boolean): HTMLElement {
     {
       type: 'button',
       class: 'icon-button row-delete',
-      title: '删除账号',
-      'aria-label': '删除 ' + account.title,
+      title: t('row.deleteTitle'),
+      'aria-label': t('row.deleteAriaShort', { title: account.title }),
       onclick: (event: Event) => {
         event.stopPropagation();
         void deleteAccountById(account.id);
@@ -620,7 +668,7 @@ function buildAccountRow(account: Account, selected: boolean): HTMLElement {
   const side = h(
     'div',
     { class: 'row-side' },
-    account.totp ? h('span', { class: 'pill pill-totp', title: '包含 TOTP 验证码配置' }, 'TOTP') : null,
+    account.totp ? h('span', { class: 'pill pill-totp', title: t('row.totpTitle') }, 'TOTP') : null,
     editButton,
     deleteButton,
   );
@@ -651,7 +699,7 @@ function updateSelectionUi(): void {
   if (!bulkBarEl) return;
   const count = selectedAccountIds.size;
   bulkBarEl.classList.toggle('hidden', count === 0);
-  bulkCountEl.textContent = '已选 ' + count + ' 个账号';
+  bulkCountEl.textContent = plural('bulk.selected.one', 'bulk.selected.many', count);
   bulkDeleteButton.disabled = count === 0;
   let selectedVisible = 0;
   for (const id of visibleAccountIds) {
@@ -696,10 +744,10 @@ async function bulkDeleteSelected(): Promise<void> {
   if (ids.length === 0) return;
   const idSet = new Set(ids);
   const confirmed = await openDialog({
-    title: '删除所选账号？',
-    body: '将删除选中的 ' + ids.length + ' 个账号，此操作不可撤销。',
-    confirmLabel: '删除 ' + ids.length + ' 个账号',
-    cancelLabel: '取消',
+    title: t('dialog.bulkDeleteTitle'),
+    body: plural('dialog.bulkDeleteBody.one', 'dialog.bulkDeleteBody.many', ids.length, { count: ids.length }),
+    confirmLabel: plural('dialog.bulkDeleteConfirm.one', 'dialog.bulkDeleteConfirm.many', ids.length, { count: ids.length }),
+    cancelLabel: t('common.cancel'),
     danger: true,
   });
   if (!confirmed) return;
@@ -707,13 +755,13 @@ async function bulkDeleteSelected(): Promise<void> {
   try {
     nextVault = validateVault({ schemaVersion: 3, accounts: state.vault.accounts.filter((account) => !idSet.has(account.id)) });
   } catch (error) {
-    showToast(friendlySaveError(error), 'error');
+    showToast(editorErrorText(friendlySaveError(error)), 'error');
     return;
   }
   try {
     await writeStoredVault(nextVault);
   } catch (error) {
-    showToast('删除失败：' + (error instanceof Error ? error.message : '无法写入本地保险库'), 'error');
+    showToast(t('toast.deleteFailed', { message: error instanceof Error ? error.message : t('errors.cannotWriteVault') }), 'error');
     return;
   }
   state.vault = nextVault;
@@ -723,7 +771,7 @@ async function bulkDeleteSelected(): Promise<void> {
   renderSidebar();
   updateHeader();
   renderList();
-  showToast('已删除 ' + ids.length + ' 个账号', 'success');
+  showToast(t(ids.length === 1 ? 'toast.bulkDeleted.one' : 'toast.bulkDeleted.many', { count: ids.length }), 'success');
 }
 
 function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
@@ -739,17 +787,17 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
   }
 
   if (visible.length === 0) {
-    let title = '这里还没有账号';
-    let text = '点击右上角“新增账号”开始整理你的登录信息。';
-    let actionLabel = '新增账号';
+    let title = t('empty.defaultTitle');
+    let text = t('empty.defaultText');
+    let actionLabel = t('empty.defaultAction');
     let action: () => void = () => void openNewEditor();
     if (accounts.length === 0) {
-      title = '保险库为空';
-      text = '从 Crypt 备份、Apple Passwords 或 Chrome / Edge 导入，或手动新增账号。';
+      title = t('empty.vaultTitle');
+      text = t('empty.vaultText');
     } else if (state.query.trim() !== '') {
-      title = '没有匹配的账号';
-      text = '没有找到与“' + state.query.trim() + '”匹配的账号，可尝试更换关键词或清除搜索。';
-      actionLabel = '清除搜索';
+      title = t('empty.noMatchTitle');
+      text = t('empty.noMatchText', { query: state.query.trim() });
+      actionLabel = t('empty.clearSearch');
       action = () => {
         state.query = '';
         searchInputEl.value = '';
@@ -759,7 +807,7 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
         searchInputEl.focus();
       };
     } else {
-      actionLabel = '查看所有账号';
+      actionLabel = t('empty.viewAll');
       action = () => setFilter({ type: 'all' });
     }
     const actions = h('div', { class: 'empty-actions' });
@@ -769,7 +817,7 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
           'button',
           { type: 'button', class: 'btn btn-primary empty-import', onclick: openImportModal },
           icon('upload', 14),
-          '导入',
+          t('header.import'),
         ),
       );
       actions.appendChild(
@@ -777,7 +825,7 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
           'button',
           { type: 'button', class: 'btn btn-secondary empty-add', onclick: () => void openNewEditor() },
           icon('plus', 14),
-          '新增账号',
+          t('header.add'),
         ),
       );
     } else {
@@ -811,8 +859,8 @@ function renderList(scrollBehavior: 'preserve' | 'top' = 'preserve'): void {
         h(
           'div',
           { class: 'site-section-head' },
-          h('div', { class: 'site-section-title' }, h('span', { class: 'site-domain' }, group.label)),
-          h('span', { class: 'site-count' }, group.accounts.length + ' 个账号'),
+          h('div', { class: 'site-section-title' }, h('span', { class: 'site-domain' }, group.domain ?? t('common.ungrouped'))),
+          h('span', { class: 'site-count' }, plural('count.account.one', 'count.account.many', group.accounts.length)),
         ),
       );
     }
@@ -832,12 +880,14 @@ function updateDerivedPreview(): void {
   if (!editor || !siteEl || !hostsEl) return;
   const urls = editor.draft.urls.map((url) => url.trim()).filter(Boolean);
   const key = primarySiteKey({ urls });
-  siteEl.textContent = key ?? UNGROUPED_LABEL;
+  siteEl.textContent = key ?? t('common.ungrouped');
   siteEl.classList.toggle('muted', key === null);
   clear(hostsEl);
   const hosts = accountHosts({ urls });
   if (hosts.length === 0) {
-    hostsEl.appendChild(h('span', { class: 'muted' }, urls.length > 0 ? 'URL 无法解析出有效主机' : '无（不参与网站匹配）'));
+    hostsEl.appendChild(
+      h('span', { class: 'muted' }, urls.length > 0 ? t('editor.unparseableHost') : t('editor.noHost')),
+    );
     return;
   }
   hosts.forEach((host, index) => {
@@ -861,7 +911,7 @@ function renderEditor(): void {
   const draft = editor.draft;
   const isCreate = editor.mode === 'create';
 
-  const heading = h('h2', { id: 'editor-heading' }, isCreate ? '新建账号' : draft.title.trim() || '未命名账号');
+  const heading = h('h2', { id: 'editor-heading' }, isCreate ? t('editor.newTitle') : draft.title.trim() || t('common.untitledAccount'));
   editorRegionEl.appendChild(
     h(
       'div',
@@ -872,14 +922,20 @@ function renderEditor(): void {
         h(
           'div',
           { class: 'eyebrow' },
-          isCreate ? '新增账号' : '编辑账号',
-          h('span', { class: 'dirty-pill' + (editor.dirty ? '' : ' hidden'), id: 'editor-dirty-badge' }, '未保存'),
+          isCreate ? t('editor.eyebrowNew') : t('editor.eyebrowEdit'),
+          h('span', { class: 'dirty-pill' + (editor.dirty ? '' : ' hidden'), id: 'editor-dirty-badge' }, t('editor.unsaved')),
         ),
         heading,
       ),
       h(
         'button',
-        { type: 'button', class: 'icon-button', 'aria-label': '关闭编辑面板', title: '关闭', onclick: () => void attemptCloseEditor() },
+        {
+          type: 'button',
+          class: 'icon-button',
+          'aria-label': t('editor.closeAria'),
+          title: t('common.close'),
+          onclick: () => void attemptCloseEditor(),
+        },
         icon('close', 18),
       ),
     ),
@@ -888,7 +944,7 @@ function renderEditor(): void {
   const form = h('form', { class: 'editor-form', novalidate: true });
   if (editor.error) {
     form.appendChild(
-      h('div', { class: 'editor-error', role: 'alert' }, icon('alert', 16), h('span', {}, editor.error)),
+      h('div', { class: 'editor-error', role: 'alert' }, icon('alert', 16), h('span', {}, editorErrorText(editor.error))),
     );
   }
 
@@ -898,12 +954,12 @@ function renderEditor(): void {
     id: 'field-title',
     type: 'text',
     value: draft.title,
-    placeholder: '例如 GitHub Work',
+    placeholder: t('editor.placeholderTitle'),
     autocomplete: 'off',
     oninput: (event: Event) => {
       draft.title = (event.target as HTMLInputElement).value;
       markEditorDirty();
-      if (!isCreate) heading.textContent = draft.title.trim() || '未命名账号';
+      if (!isCreate) heading.textContent = draft.title.trim() || t('common.untitledAccount');
     },
   });
   const usernameInput = h('input', {
@@ -911,7 +967,7 @@ function renderEditor(): void {
     id: 'field-username',
     type: 'text',
     value: draft.username,
-    placeholder: '用户名或邮箱，可留空',
+    placeholder: t('editor.placeholderUsername'),
     autocomplete: 'off',
     spellcheck: 'false',
     oninput: (event: Event) => {
@@ -924,7 +980,7 @@ function renderEditor(): void {
     id: 'field-password',
     type: editor.showPassword ? 'text' : 'password',
     value: draft.password,
-    placeholder: '可留空（例如仅 TOTP 的账号）',
+    placeholder: t('editor.placeholderPassword'),
     autocomplete: 'new-password',
     spellcheck: 'false',
     oninput: (event: Event) => {
@@ -937,12 +993,12 @@ function renderEditor(): void {
     {
       type: 'button',
       class: 'input-action',
-      'aria-label': editor.showPassword ? '隐藏密码' : '显示密码',
-      title: editor.showPassword ? '隐藏密码' : '显示密码',
+      'aria-label': editor.showPassword ? t('editor.hidePassword') : t('editor.showPassword'),
+      title: editor.showPassword ? t('editor.hidePassword') : t('editor.showPassword'),
       onclick: () => {
         editor.showPassword = !editor.showPassword;
         passwordInput.type = editor.showPassword ? 'text' : 'password';
-        const label = editor.showPassword ? '隐藏密码' : '显示密码';
+        const label = editor.showPassword ? t('editor.hidePassword') : t('editor.showPassword');
         passwordToggle.title = label;
         passwordToggle.setAttribute('aria-label', label);
         clear(passwordToggle);
@@ -956,13 +1012,13 @@ function renderEditor(): void {
     h(
       'section',
       { class: 'form-section' },
-      h('h3', {}, '基本信息'),
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '标题'), titleInput),
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '用户名'), usernameInput),
+      h('h3', {}, t('editor.sectionBasic')),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldTitle')), titleInput),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldUsername')), usernameInput),
       h(
         'div',
         { class: 'field' },
-        h('label', { class: 'field-label', for: 'field-password' }, '密码'),
+        h('label', { class: 'field-label', for: 'field-password' }, t('editor.fieldPassword')),
         h('div', { class: 'input-wrap' }, passwordInput, passwordToggle),
       ),
     ),
@@ -975,7 +1031,7 @@ function renderEditor(): void {
     {
       type: 'button',
       class: 'btn btn-ghost btn-sm url-mode-toggle',
-      title: urlEditorMode === 'list' ? '切换到多行文本编辑' : '切换到逐条编辑',
+      title: urlEditorMode === 'list' ? t('editor.urlModeToMultiline') : t('editor.urlModeToList'),
       onclick: () => {
         urlEditorMode = urlEditorMode === 'list' ? 'multiline' : 'list';
         try {
@@ -990,7 +1046,7 @@ function renderEditor(): void {
         });
       },
     },
-    urlEditorMode === 'list' ? '多行编辑' : '逐条编辑',
+    urlEditorMode === 'list' ? t('editor.urlModeMultiline') : t('editor.urlModeList'),
   );
   let urlEditor: HTMLElement;
   if (urlEditorMode === 'multiline') {
@@ -998,10 +1054,10 @@ function renderEditor(): void {
       class: 'textarea mono url-multiline',
       id: 'field-urls-multiline',
       rows: '5',
-      placeholder: '每行一条 URL，例如：\nhttps://example.com\nhttps://sso.example.net',
+      placeholder: t('editor.urlsPlaceholder'),
       spellcheck: 'false',
       autocomplete: 'off',
-      'aria-label': '登录 URL（每行一条）',
+      'aria-label': t('editor.urlsAria'),
       oninput: (event: Event) => {
         const lines = (event.target as HTMLTextAreaElement).value
           .split(/\r?\n/)
@@ -1017,7 +1073,7 @@ function renderEditor(): void {
       'div',
       { class: 'url-multiline-wrap' },
       urlTextarea,
-      h('p', { class: 'url-multiline-hint' }, '每行一条 URL；可直接粘贴多行，空行会被忽略。'),
+      h('p', { class: 'url-multiline-hint' }, t('editor.urlsMultilineHint')),
     );
   } else {
     const urlRows = h('div', { class: 'url-list-editor' });
@@ -1029,7 +1085,7 @@ function renderEditor(): void {
         placeholder: 'https://example.com',
         spellcheck: 'false',
         autocomplete: 'off',
-        'aria-label': '登录 URL ' + (index + 1),
+        'aria-label': t('editor.urlAria', { n: index + 1 }),
         oninput: (event: Event) => {
           draft.urls[index] = (event.target as HTMLInputElement).value;
           markEditorDirty();
@@ -1041,8 +1097,8 @@ function renderEditor(): void {
         {
           type: 'button',
           class: 'icon-button url-remove',
-          title: '移除此 URL',
-          'aria-label': '移除 URL ' + (index + 1),
+          title: t('editor.removeUrlTitle'),
+          'aria-label': t('editor.removeUrlAria', { n: index + 1 }),
           disabled: draft.urls.length <= 1,
           onclick: () => {
             if (draft.urls.length <= 1) return;
@@ -1071,15 +1127,15 @@ function renderEditor(): void {
         },
       },
       icon('plus', 14),
-      '添加 URL',
+      t('editor.addUrl'),
     );
     urlEditor = h('div', { class: 'url-list-wrap' }, urlRows, addUrlButton);
   }
   const derivedBox = h(
     'div',
     { class: 'derived-box' },
-    h('div', { class: 'derived-row' }, h('span', { class: 'derived-label' }, '派生站点'), h('strong', { class: 'derived-site', id: 'derived-site' }, '')),
-    h('div', { class: 'derived-row' }, h('span', { class: 'derived-label' }, '派生主机范围'), h('div', { class: 'derived-hosts', id: 'derived-hosts' })),
+    h('div', { class: 'derived-row' }, h('span', { class: 'derived-label' }, t('editor.derivedSite')), h('strong', { class: 'derived-site', id: 'derived-site' }, '')),
+    h('div', { class: 'derived-row' }, h('span', { class: 'derived-label' }, t('editor.derivedHosts')), h('div', { class: 'derived-hosts', id: 'derived-hosts' })),
   );
   form.appendChild(
     h(
@@ -1088,11 +1144,11 @@ function renderEditor(): void {
       h(
         'div',
         { class: 'section-head section-head-tools' },
-        h('h3', {}, '登录地址'),
+        h('h3', {}, t('editor.sectionUrls')),
         h(
           'div',
           { class: 'section-tools' },
-          h('span', { class: 'section-hint' }, '第一条 URL 决定站点分组'),
+          h('span', { class: 'section-hint' }, t('editor.urlsHint')),
           urlModeButton,
         ),
       ),
@@ -1108,8 +1164,8 @@ function renderEditor(): void {
     h(
       'div',
       { class: 'section-head' },
-      h('h3', {}, '验证码（TOTP）'),
-      h('span', { class: 'section-hint' }, '可选'),
+      h('h3', {}, t('editor.sectionTotp')),
+      h('span', { class: 'section-hint' }, t('common.optional')),
     ),
   );
   const createImageInput = (): HTMLInputElement => {
@@ -1130,7 +1186,7 @@ function renderEditor(): void {
   };
   if (!draft.totpEnabled) {
     const imageInput = createImageInput();
-    totpSection.appendChild(h('p', { class: 'section-note' }, '该账号当前没有 TOTP 验证码配置。'));
+    totpSection.appendChild(h('p', { class: 'section-note' }, t('editor.totpNone')));
     totpSection.appendChild(
       h(
         'div',
@@ -1140,11 +1196,11 @@ function renderEditor(): void {
           {
             type: 'button',
             class: 'btn btn-secondary btn-sm totp-clipboard-btn',
-            title: '读取剪贴板中的二维码图片或 otpauth 链接',
+            title: t('editor.clipboardTitle'),
             onclick: () => void readTotpFromClipboard(),
           },
           icon('clipboard', 14),
-          '读取剪贴板',
+          t('editor.clipboard'),
         ),
         h(
           'button',
@@ -1159,36 +1215,36 @@ function renderEditor(): void {
             },
           },
           icon('plus', 14),
-          '添加 TOTP',
+          t('editor.addTotp'),
         ),
         h(
           'button',
           {
             type: 'button',
             class: 'btn btn-ghost btn-sm totp-image-btn',
-            title: '选择网站二维码截图或图片文件',
+            title: t('editor.imageTitle'),
             onclick: () => imageInput.click(),
           },
           icon('qr', 14),
-          '从二维码图片导入',
+          t('editor.imageImport'),
         ),
       ),
     );
     totpSection.appendChild(imageInput);
-    totpSection.appendChild(h('p', { class: 'totp-import-hint' }, '可直接读取剪贴板、粘贴截图（Ctrl+V），或选择二维码图片。'));
+    totpSection.appendChild(h('p', { class: 'totp-import-hint' }, t('editor.totpImportHint')));
   } else {
     const secretInput = h('input', {
       class: 'input mono',
       id: 'field-totp-secret',
       type: 'text',
       value: draft.totpSecret,
-      placeholder: 'Base32 secret，或粘贴 otpauth:// 链接',
+      placeholder: t('editor.secretPlaceholder'),
       autocomplete: 'off',
       spellcheck: 'false',
     });
     const algorithmSelect = h('select', {
       class: 'select',
-      'aria-label': 'TOTP 算法',
+      'aria-label': t('editor.totpAlgorithmAria'),
       onchange: (event: Event) => {
         draft.totpAlgorithm = (event.target as HTMLSelectElement).value as TotpAlgorithm;
         markEditorDirty();
@@ -1199,14 +1255,14 @@ function renderEditor(): void {
     }
     const digitsSelect = h('select', {
       class: 'select',
-      'aria-label': 'TOTP 位数',
+      'aria-label': t('editor.totpDigitsAria'),
       onchange: (event: Event) => {
         draft.totpDigits = Number((event.target as HTMLSelectElement).value) as TotpDigits;
         markEditorDirty();
       },
     }) as HTMLSelectElement;
     for (const digits of [6, 7, 8] as TotpDigits[]) {
-      digitsSelect.appendChild(h('option', { value: String(digits), selected: draft.totpDigits === digits }, digits + ' 位'));
+      digitsSelect.appendChild(h('option', { value: String(digits), selected: draft.totpDigits === digits }, t('editor.totpDigitsOption', { count: digits })));
     }
     const periodInput = h('input', {
       class: 'input',
@@ -1215,7 +1271,7 @@ function renderEditor(): void {
       max: '3600',
       step: '1',
       value: draft.totpPeriod,
-      'aria-label': 'TOTP 周期（秒）',
+      'aria-label': t('editor.totpPeriodAria'),
       oninput: (event: Event) => {
         draft.totpPeriod = (event.target as HTMLInputElement).value;
         markEditorDirty();
@@ -1225,7 +1281,7 @@ function renderEditor(): void {
       class: 'input',
       type: 'text',
       value: draft.totpIssuer,
-      placeholder: '例如 GitHub',
+      placeholder: t('editor.totpIssuerPlaceholder'),
       autocomplete: 'off',
       oninput: (event: Event) => {
         draft.totpIssuer = (event.target as HTMLInputElement).value;
@@ -1236,20 +1292,17 @@ function renderEditor(): void {
       class: 'input',
       type: 'text',
       value: draft.totpAccount,
-      placeholder: '用于 TOTP 标签，可留空',
+      placeholder: t('editor.totpAccountPlaceholder'),
       autocomplete: 'off',
       oninput: (event: Event) => {
         draft.totpAccount = (event.target as HTMLInputElement).value;
         markEditorDirty();
       },
     });
-    const parseNote = h(
-      'p',
-      { class: 'totp-parse-note', id: 'totp-parse-note', role: 'status' },
-      TOTP_PARSE_HINT,
-    );
+    const parseHint = (): string => t('editor.totpParseHint');
+    const parseNote = h('p', { class: 'totp-parse-note', id: 'totp-parse-note', role: 'status' }, parseHint());
     const resetParseNote = (): void => {
-      parseNote.textContent = TOTP_PARSE_HINT;
+      parseNote.textContent = parseHint();
       parseNote.classList.remove('success', 'error');
     };
     secretInput.addEventListener('input', () => {
@@ -1265,7 +1318,7 @@ function renderEditor(): void {
           periodInput.value = String(parsed.period);
           issuerInput.value = draft.totpIssuer;
           totpAccountInput.value = draft.totpAccount;
-          parseNote.textContent = '已从 otpauth 链接解析：' + totpSummary(parsed);
+          parseNote.textContent = t('editor.totpParsedLink', { summary: totpSummary(parsed) });
           parseNote.classList.remove('error');
           parseNote.classList.add('success');
         } catch (error) {
@@ -1273,7 +1326,9 @@ function renderEditor(): void {
           if (!trimmed.includes('?')) {
             resetParseNote();
           } else {
-            parseNote.textContent = '无法解析 otpauth 链接：' + (error instanceof Error ? error.message : '格式无效');
+            parseNote.textContent = t('editor.totpParseFailed', {
+              reason: error instanceof Error ? error.message : t('common.invalidFormat'),
+            });
             parseNote.classList.remove('success');
             parseNote.classList.add('error');
           }
@@ -1307,40 +1362,40 @@ function renderEditor(): void {
           {
             type: 'button',
             class: 'btn btn-secondary btn-sm totp-copy',
-            title: '复制当前验证码',
+            title: t('editor.copyCodeTitle'),
             onclick: () => {
               try {
                 void copyTotpCode(draftTotpConfig(draft));
               } catch {
-                showToast('TOTP 配置不完整', 'error');
+                showToast(t('toast.totpIncomplete'), 'error');
               }
             },
           },
           icon('copy', 12),
-          '复制',
+          t('editor.copy'),
         ),
         h(
           'button',
           {
             type: 'button',
             class: 'btn btn-secondary btn-sm totp-qr-btn',
-            title: '显示用于手机扫码的二维码',
+            title: t('editor.qrTitle'),
             onclick: () => {
               try {
                 openTotpQrDialog(draftTotpConfig(draft), draft);
               } catch {
-                showToast('TOTP 配置不完整', 'error');
+                showToast(t('toast.totpIncomplete'), 'error');
               }
             },
           },
           icon('qr', 12),
-          '二维码',
+          t('editor.qr'),
         ),
       ),
     );
     totpSection.appendChild(liveBox);
     totpSection.appendChild(
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Secret 或链接'), secretInput),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.secretLabel')), secretInput),
     );
     totpSection.appendChild(parseNote);
     const imageInput = createImageInput();
@@ -1354,41 +1409,41 @@ function renderEditor(): void {
           {
             type: 'button',
             class: 'btn btn-secondary btn-sm totp-clipboard-btn',
-            title: '读取剪贴板中的二维码图片或 otpauth 链接',
+            title: t('editor.clipboardTitle'),
             onclick: () => void readTotpFromClipboard(),
           },
           icon('clipboard', 12),
-          '读取剪贴板',
+          t('editor.clipboard'),
         ),
         h(
           'button',
           {
             type: 'button',
             class: 'btn btn-ghost btn-sm totp-image-btn',
-            title: '选择网站二维码截图或图片文件',
+            title: t('editor.imageTitle'),
             onclick: () => imageInput.click(),
           },
           icon('qr', 12),
-          '从二维码图片导入',
+          t('editor.imageImport'),
         ),
-        h('span', { class: 'totp-image-hint' }, '或直接粘贴截图'),
+        h('span', { class: 'totp-image-hint' }, t('editor.orPasteScreenshot')),
       ),
     );
     totpSection.appendChild(
       h(
         'div',
         { class: 'field-grid field-grid-3' },
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '算法'), algorithmSelect),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '位数'), digitsSelect),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '周期（秒）'), periodInput),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldAlgorithm')), algorithmSelect),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldDigits')), digitsSelect),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldPeriod')), periodInput),
       ),
     );
     totpSection.appendChild(
       h(
         'div',
         { class: 'field-grid field-grid-2' },
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Issuer'), issuerInput),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Account 标签'), totpAccountInput),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldIssuer')), issuerInput),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldAccountLabel')), totpAccountInput),
       ),
     );
     totpSection.appendChild(
@@ -1404,7 +1459,7 @@ function renderEditor(): void {
           },
         },
         icon('trash', 14),
-        '移除 TOTP',
+        t('editor.removeTotp'),
       ),
     );
   }
@@ -1416,7 +1471,7 @@ function renderEditor(): void {
     id: 'field-tags',
     type: 'text',
     value: draft.tagsText,
-    placeholder: '用逗号分隔，例如 work, personal',
+    placeholder: t('editor.tagsPlaceholder'),
     autocomplete: 'off',
     oninput: (event: Event) => {
       draft.tagsText = (event.target as HTMLInputElement).value;
@@ -1427,7 +1482,7 @@ function renderEditor(): void {
     class: 'textarea',
     id: 'field-notes',
     rows: '4',
-    placeholder: '恢复码、备用联系方式或其他备注',
+    placeholder: t('editor.notesPlaceholder'),
     oninput: (event: Event) => {
       draft.notes = (event.target as HTMLTextAreaElement).value;
       markEditorDirty();
@@ -1438,9 +1493,9 @@ function renderEditor(): void {
     h(
       'section',
       { class: 'form-section' },
-      h('h3', {}, '备注与标签'),
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '标签'), tagsInput),
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, '备注'), notesInput),
+      h('h3', {}, t('editor.sectionNotes')),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldTags')), tagsInput),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, t('editor.fieldNotes')), notesInput),
     ),
   );
 
@@ -1449,12 +1504,12 @@ function renderEditor(): void {
     'button',
     { type: 'submit', class: 'btn btn-primary editor-save' },
     icon('check', 15),
-    isCreate ? '创建账号' : '保存修改',
+    isCreate ? t('editor.create') : t('editor.save'),
   );
   const cancelButton = h(
     'button',
     { type: 'button', class: 'btn btn-secondary', onclick: () => void attemptCloseEditor() },
-    '取消',
+    t('common.cancel'),
   );
   const footer = h('div', { class: 'editor-footer' }, saveButton, cancelButton);
   if (!isCreate) {
@@ -1463,7 +1518,7 @@ function renderEditor(): void {
         'button',
         { type: 'button', class: 'btn btn-ghost-danger editor-delete', onclick: () => void deleteCurrentAccount() },
         icon('trash', 15),
-        '删除账号',
+        t('editor.delete'),
       ),
     );
   }
@@ -1486,10 +1541,15 @@ type TotpConfigLike = {
   account?: string;
 };
 
-const TOTP_PARSE_HINT = '可粘贴 otpauth:// 链接或二维码截图，自动填充 TOTP 设置';
-
 function totpSummary(config: TotpConfigLike): string {
-  return [config.issuer, config.algorithm, config.digits + ' 位', config.period + ' 秒'].filter(Boolean).join(' · ');
+  return [
+    config.issuer,
+    config.algorithm,
+    t('editor.unitDigits', { count: config.digits }),
+    t('editor.unitSeconds', { count: config.period }),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function writeTotpDraft(draft: AccountDraft, config: TotpConfigLike): void {
@@ -1514,7 +1574,7 @@ async function decodeQrImageBlob(blob: Blob): Promise<string> {
   try {
     bitmap = await createImageBitmap(blob);
   } catch {
-    throw new Error('图片格式不受支持');
+    throw new Error(t('errors.unsupportedImage'));
   }
   try {
     const maxSide = 1600;
@@ -1535,7 +1595,7 @@ async function decodeQrImageBlob(blob: Blob): Promise<string> {
     }
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('画布不可用');
+    if (!context) throw new Error(t('errors.canvasUnavailable'));
     for (const size of attempts) {
       canvas.width = size.width;
       canvas.height = size.height;
@@ -1546,7 +1606,7 @@ async function decodeQrImageBlob(blob: Blob): Promise<string> {
       const text = decodeQrImageData(image.data, image.width, image.height);
       if (text) return text;
     }
-    throw new Error('图片中没有识别到二维码');
+    throw new Error(t('errors.noQrInImage'));
   } finally {
     bitmap.close();
   }
@@ -1555,7 +1615,7 @@ async function decodeQrImageBlob(blob: Blob): Promise<string> {
 function applyImportedTotp(
   editor: EditorState,
   config: TotpConfigLike,
-  notePrefix: string,
+  note: string,
   toastMessage: string,
 ): void {
   if (state.editor !== editor) return;
@@ -1566,7 +1626,7 @@ function applyImportedTotp(
   writeTotpDraft(editor.draft, config);
   markEditorDirty();
   renderEditor();
-  setTotpNote(notePrefix + totpSummary(config), 'success');
+  setTotpNote(note, 'success');
   showToast(toastMessage, 'success');
 }
 
@@ -1578,25 +1638,33 @@ async function importTotpFromQrFile(file: Blob): Promise<void> {
     markEditorDirty();
     renderEditor();
   }
-  setTotpNote('正在识别二维码图片…');
+  setTotpNote(t('totp.readingImage'));
   try {
     const text = await decodeQrImageBlob(file);
     if (state.editor !== editor) return;
     const config = parseTotpValue(text);
-    applyImportedTotp(editor, config, '已从二维码解析：', '已从二维码识别 TOTP 设置');
+    applyImportedTotp(
+      editor,
+      config,
+      t('totp.parsedQr', { summary: totpSummary(config) }),
+      t('totp.qrImported'),
+    );
   } catch (error) {
     if (state.editor !== editor) return;
-    setTotpNote('无法识别二维码：' + (error instanceof Error ? error.message : '图片无效'), 'error');
+    setTotpNote(
+      t('totp.qrFailed', { message: error instanceof Error ? error.message : t('errors.invalidImage') }),
+      'error',
+    );
   }
 }
 
 function parseTotpClipboardText(text: string): TotpConfigLike {
   const trimmed = text.trim();
-  if (!trimmed) throw new Error('剪贴板文本为空');
+  if (!trimmed) throw new Error(t('errors.clipboardTextEmpty'));
   const match = /otpauth:\/\/[^\s"'<>]+/i.exec(trimmed);
   if (!match) {
     // Avoid turning arbitrary clipboard prose into a raw Base32 secret.
-    if (trimmed.replace(/\s+/g, '').length < 16) throw new Error('需要 otpauth:// 链接或至少 16 位的 Base32 密钥');
+    if (trimmed.replace(/\s+/g, '').length < 16) throw new Error(t('errors.clipboardBase32Min'));
     return parseTotpValue(trimmed);
   }
   const candidate = match[0].replace(/[),.;，。；）]+$/, '');
@@ -1605,22 +1673,25 @@ function parseTotpClipboardText(text: string): TotpConfigLike {
 
 function clipboardErrorMessage(error: unknown): string {
   if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
-    return '无法读取剪贴板，请允许剪贴板访问权限后重试';
+    return t('errors.clipboardPermission');
   }
-  return '无法读取剪贴板' + (error instanceof Error && error.message ? '：' + error.message : '');
+  const detail = error instanceof Error && error.message
+    ? t('errors.clipboardDetailSuffix', { message: error.message })
+    : '';
+  return t('errors.clipboardRead', { detail });
 }
 
 async function readTotpFromClipboard(): Promise<void> {
   const editor = state.editor;
   if (!editor) return;
-  setTotpNote('正在读取剪贴板…');
+  setTotpNote(t('totp.readingClipboard'));
   const showError = (message: string): void => {
     if (state.editor !== editor) return;
-    if (editor.draft.totpEnabled) setTotpNote('无法从剪贴板解析：' + message, 'error');
+    if (editor.draft.totpEnabled) setTotpNote(t('editor.clipboardParseFailed', { reason: message }), 'error');
     showToast(message, 'error');
   };
   if (!navigator.clipboard) {
-    showError('当前环境不支持读取剪贴板');
+    showError(t('errors.clipboardUnsupported'));
     return;
   }
   let readError: unknown = null;
@@ -1635,12 +1706,17 @@ async function readTotpFromClipboard(): Promise<void> {
     try {
       return parseTotpClipboardText(text);
     } catch (error) {
-      textError = error instanceof Error ? error.message : '文本无效';
+      textError = error instanceof Error ? error.message : t('errors.invalidText');
       return null;
     }
   };
   const succeed = (config: TotpConfigLike): void => {
-    applyImportedTotp(editor, config, '已从剪贴板解析：', '已从剪贴板读取 TOTP 设置');
+    applyImportedTotp(
+      editor,
+      config,
+      t('totp.parsedClipboard', { summary: totpSummary(config) }),
+      t('totp.clipboardImported'),
+    );
   };
 
   if (typeof navigator.clipboard.read === 'function') {
@@ -1658,7 +1734,7 @@ async function readTotpFromClipboard(): Promise<void> {
             succeed(config);
             return;
           } catch (error) {
-            imageError = error instanceof Error ? error.message : '图片无效';
+            imageError = error instanceof Error ? error.message : t('errors.invalidImage');
           }
         }
         if (item.types.includes('text/plain')) {
@@ -1671,7 +1747,7 @@ async function readTotpFromClipboard(): Promise<void> {
               return;
             }
           } catch (error) {
-            textError = error instanceof Error ? error.message : '文本无效';
+            textError = error instanceof Error ? error.message : t('errors.invalidText');
           }
         }
       }
@@ -1698,19 +1774,21 @@ async function readTotpFromClipboard(): Promise<void> {
     return;
   }
   if (sawImage && !sawText) {
-    const detail = imageError && imageError !== '图片中没有识别到二维码' ? '：' + imageError : '';
-    showError('剪贴板图片中没有识别到二维码' + detail);
+    const detail = imageError && imageError !== t('errors.noQrInImage')
+      ? t('errors.clipboardDetailSuffix', { message: imageError })
+      : '';
+    showError(t('errors.clipboardImageNoQr') + detail);
     return;
   }
   if (sawText && !sawImage) {
-    showError('剪贴板文本不是可用的 TOTP 设置：' + (textError ?? '需要 otpauth:// 链接或 Base32 密钥'));
+    showError(t('errors.clipboardTextInvalid', { detail: textError ?? t('errors.needOtpAuthOrBase32') }));
     return;
   }
   if (sawImage && sawText) {
-    showError('剪贴板内容不是可用的 TOTP 设置');
+    showError(t('errors.clipboardContentInvalid'));
     return;
   }
-  showError('剪贴板为空或没有可用的 TOTP 设置');
+  showError(t('errors.clipboardEmpty'));
 }
 
 function draftTotpConfig(draft: AccountDraft): TotpSecret {
@@ -1747,11 +1825,14 @@ function stopTotpTicker(): void {
 async function copyTotpCode(totp: TotpSecret): Promise<void> {
   try {
     const snapshot = await generateTotpNow(totp);
-    if (!navigator.clipboard?.writeText) throw new Error('剪贴板不可用');
+    if (!navigator.clipboard?.writeText) throw new Error(t('errors.clipboardUnavailable'));
     await navigator.clipboard.writeText(snapshot.code);
-    showToast('已复制当前验证码', 'success');
+    showToast(t('toast.copiedCode'), 'success');
   } catch (error) {
-    showToast('复制失败：' + (error instanceof Error ? error.message : '剪贴板不可用'), 'error');
+    showToast(
+      t('toast.copyFailed', { message: error instanceof Error ? error.message : t('errors.clipboardUnavailable') }),
+      'error',
+    );
   }
 }
 
@@ -1761,7 +1842,10 @@ function openTotpQrDialog(totp: TotpSecret, draft: AccountDraft): void {
   try {
     matrix = encodeQr(toOtpAuthUri(totp, fallback));
   } catch (error) {
-    showToast('无法生成二维码：' + (error instanceof Error ? error.message : '数据过长'), 'error');
+    showToast(
+      t('toast.qrFailed', { message: error instanceof Error ? error.message : t('errors.dataTooLong') }),
+      'error',
+    );
     return;
   }
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1787,7 +1871,7 @@ function openTotpQrDialog(totp: TotpSecret, draft: AccountDraft): void {
   svg.setAttribute('viewBox', '0 0 ' + extent + ' ' + extent);
   svg.setAttribute('class', 'qr-svg');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'TOTP 设置二维码');
+  svg.setAttribute('aria-label', t('qr.aria'));
   svg.setAttribute('shape-rendering', 'crispEdges');
   svg.dataset.version = String(matrix.version);
   svg.dataset.modules = String(matrix.size);
@@ -1802,28 +1886,28 @@ function openTotpQrDialog(totp: TotpSecret, draft: AccountDraft): void {
   svg.appendChild(background);
   svg.appendChild(path);
 
-  const identity = [draft.title.trim() || '未命名账号', draft.username.trim()].filter(Boolean).join(' · ');
+  const identity = [draft.title.trim() || t('common.untitledAccount'), draft.username.trim()].filter(Boolean).join(' · ');
   const modal = h(
     'div',
-    { class: 'modal qr-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'TOTP 二维码' },
+    { class: 'modal qr-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('qr.title') },
     h(
       'div',
       { class: 'qr-modal-head' },
-      h('h2', { class: 'modal-title' }, 'TOTP 二维码'),
+      h('h2', { class: 'modal-title' }, t('qr.title')),
       h(
         'button',
-        { type: 'button', class: 'icon-button', 'aria-label': '关闭二维码', title: '关闭', onclick: close },
+        { type: 'button', class: 'icon-button', 'aria-label': t('qr.closeAria'), title: t('common.close'), onclick: close },
         icon('close', 16),
       ),
     ),
     h('p', { class: 'qr-identity' }, identity),
     h('div', { class: 'qr-sheet' }, svg),
-    h('p', { class: 'qr-hint' }, '用手机验证器扫描此二维码，即可添加该 TOTP。'),
-    h('p', { class: 'qr-warning' }, '二维码包含 TOTP secret，请勿分享、截图外传或在公用屏幕上展示。'),
+    h('p', { class: 'qr-hint' }, t('qr.hint')),
+    h('p', { class: 'qr-warning' }, t('qr.warning')),
     h(
       'div',
       { class: 'modal-actions qr-actions' },
-      h('button', { type: 'button', class: 'btn btn-secondary', onclick: close }, '关闭'),
+      h('button', { type: 'button', class: 'btn btn-secondary', onclick: close }, t('qr.close')),
     ),
   );
   backdrop.appendChild(modal);
@@ -1849,7 +1933,7 @@ function startTotpTicker(): void {
   const markInvalid = (): void => {
     lastKey = '';
     lastCounter = -1;
-    codeEl.textContent = '等待有效的 TOTP 配置';
+    codeEl.textContent = t('editor.waitingTotp');
     secondsEl.textContent = '--';
     fillEl.style.width = '0%';
     liveEl.classList.add('invalid');
@@ -1916,10 +2000,10 @@ function focusEditorTitle(): void {
 async function confirmDiscardIfDirty(): Promise<boolean> {
   if (!state.editor?.dirty) return true;
   return openDialog({
-    title: '放弃未保存的修改？',
-    body: '当前账号的修改尚未保存，切换或关闭后将丢失这些修改。',
-    confirmLabel: '放弃修改',
-    cancelLabel: '继续编辑',
+    title: t('dialog.discardTitle'),
+    body: t('dialog.discardBody'),
+    confirmLabel: t('dialog.discardConfirm'),
+    cancelLabel: t('dialog.discardCancel'),
     danger: true,
   });
 }
@@ -1996,11 +2080,14 @@ async function saveEditor(): Promise<void> {
   } catch (error) {
     saveInFlight = false;
     if (state.editor === editor) {
-      editor.error = '保存失败：' + (error instanceof Error ? error.message : '无法写入本地保险库');
+      editor.error = {
+        key: 'errors.saveFailedDetail',
+        vars: { detail: error instanceof Error ? error.message : t('errors.cannotWriteVault') },
+      };
       renderEditor();
       editorRegionEl.scrollTop = 0;
     }
-    showToast('保存失败', 'error');
+    showToast(t('toast.saveFailed'), 'error');
     return;
   }
   saveInFlight = false;
@@ -2011,7 +2098,10 @@ async function saveEditor(): Promise<void> {
   renderSidebar();
   updateHeader();
   renderList();
-  showToast(wasCreate ? '已创建账号“' + candidate.title.trim() + '”' : '已保存修改', 'success');
+  showToast(
+    wasCreate ? t('toast.created', { title: candidate.title.trim() }) : t('toast.saved'),
+    'success',
+  );
 }
 
 async function clearVault(): Promise<void> {
@@ -2019,25 +2109,25 @@ async function clearVault(): Promise<void> {
   const count = state.vault.accounts.length;
   if (count === 0) return;
   const first = await openDialog({
-    title: '清空保险库？',
-    body: '将删除本地保险库中的全部 ' + count + ' 个账号，且不会自动备份。',
-    confirmLabel: '继续',
-    cancelLabel: '取消',
+    title: t('dialog.clearTitle'),
+    body: plural('dialog.clearBody.one', 'dialog.clearBody.many', count, { count }),
+    confirmLabel: t('dialog.clearContinue'),
+    cancelLabel: t('common.cancel'),
     danger: true,
   });
   if (!first) return;
   const second = await openDialog({
-    title: '再次确认清空',
-    body: '此操作不可撤销。清空后需要重新导入 Crypt 备份或 CSV 文件才能恢复。',
-    confirmLabel: '确认清空',
-    cancelLabel: '取消',
+    title: t('dialog.clearSecondTitle'),
+    body: t('dialog.clearSecondBody'),
+    confirmLabel: t('dialog.clearConfirm'),
+    cancelLabel: t('common.cancel'),
     danger: true,
   });
   if (!second) return;
   try {
     await clearStoredVault();
   } catch (error) {
-    showToast('清空失败：' + (error instanceof Error ? error.message : '无法清空本地保险库'), 'error');
+    showToast(t('toast.clearFailed', { message: error instanceof Error ? error.message : t('errors.cannotClearVault') }), 'error');
     return;
   }
   state.vault = createEmptyVault();
@@ -2053,7 +2143,7 @@ async function clearVault(): Promise<void> {
   renderSidebar();
   updateHeader();
   renderList('top');
-  showToast('已清空保险库', 'success');
+  showToast(t('toast.cleared'), 'success');
 }
 
 async function deleteAccountById(accountId: string): Promise<void> {
@@ -2061,10 +2151,10 @@ async function deleteAccountById(accountId: string): Promise<void> {
   const account = state.vault.accounts.find((entry) => entry.id === accountId);
   if (!account) return;
   const confirmed = await openDialog({
-    title: '删除这个账号？',
-    body: '“' + account.title + '”将从本地保险库中移除，此操作不可撤销。',
-    confirmLabel: '删除账号',
-    cancelLabel: '取消',
+    title: t('dialog.deleteTitle'),
+    body: t('dialog.deleteBody', { title: account.title }),
+    confirmLabel: t('dialog.deleteConfirm'),
+    cancelLabel: t('common.cancel'),
     danger: true,
   });
   if (!confirmed) return;
@@ -2072,13 +2162,13 @@ async function deleteAccountById(accountId: string): Promise<void> {
   try {
     nextVault = validateVault({ schemaVersion: 3, accounts: state.vault.accounts.filter((entry) => entry.id !== account.id) });
   } catch (error) {
-    showToast(friendlySaveError(error), 'error');
+    showToast(editorErrorText(friendlySaveError(error)), 'error');
     return;
   }
   try {
     await writeStoredVault(nextVault);
   } catch (error) {
-    showToast('删除失败：' + (error instanceof Error ? error.message : '无法写入本地保险库'), 'error');
+    showToast(t('toast.deleteFailed', { message: error instanceof Error ? error.message : t('errors.cannotWriteVault') }), 'error');
     return;
   }
   state.vault = nextVault;
@@ -2088,7 +2178,7 @@ async function deleteAccountById(accountId: string): Promise<void> {
   renderSidebar();
   updateHeader();
   renderList();
-  showToast('已删除“' + account.title + '”', 'success');
+  showToast(t('toast.deleted', { title: account.title }), 'success');
 }
 
 async function deleteCurrentAccount(): Promise<void> {
@@ -2101,25 +2191,28 @@ function exportVaultWithFormat(formatId: string): void {
   closeExportMenu();
   try {
     const format = getExportFormat(formatId);
-    if (!format) throw new Error('未知的导出格式');
+    if (!format) throw new Error(t('errors.unknownExport'));
     const content = format.serialize(state.vault);
     const mime = format.exportExtension === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8';
     downloadFile(format.exportFileBase + '-' + exportStamp(new Date()) + '.' + format.exportExtension, content, mime);
-    showToast('已导出 ' + format.displayName + '（明文文件，请妥善保管）', 'success');
+    showToast(t('toast.exported', { name: format.displayName }), 'success');
   } catch (error) {
-    showToast('导出失败：' + (error instanceof Error ? error.message : '未知错误'), 'error');
+    showToast(
+      t('toast.exportFailed', { message: error instanceof Error ? error.message : t('common.unknownError') }),
+      'error',
+    );
   }
 }
 
 function summarizeTitles(titles: string[]): string {
-  const shown = titles.slice(0, 5).join('、');
-  return titles.length > 5 ? shown + ' 等 ' + titles.length + ' 个' : shown;
+  const shown = titles.slice(0, 5).join(t('list.separator'));
+  return titles.length > 5 ? t('import.titlesMore', { shown, total: titles.length }) : shown;
 }
 
 function openImportModal(): void {
   closeExportMenu();
   if (state.editor) {
-    showToast('请先关闭编辑面板后再导入。', 'error');
+    showToast(t('toast.closeEditorFirst'), 'error');
     return;
   }
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -2146,9 +2239,9 @@ function openImportModal(): void {
   const providerSelect = h('select', {
     class: 'select import-provider',
     id: 'import-provider',
-    'aria-label': '导入格式',
+    'aria-label': t('import.providerAria'),
   }) as HTMLSelectElement;
-  providerSelect.appendChild(h('option', { value: 'auto' }, '自动识别格式'));
+  providerSelect.appendChild(h('option', { value: 'auto' }, t('import.providerAuto')));
   for (const provider of PROVIDERS) {
     providerSelect.appendChild(h('option', { value: provider.id }, provider.displayName));
   }
@@ -2158,19 +2251,19 @@ function openImportModal(): void {
     class: 'hidden',
     accept: '.csv,.json,text/csv,application/json',
   }) as HTMLInputElement;
-  const fileNameEl = h('span', { class: 'import-file-name', id: 'import-file-name' }, '尚未选择文件');
+  const fileNameEl = h('span', { class: 'import-file-name', id: 'import-file-name' }, t('import.noFile'));
   const pickButton = h(
     'button',
     { type: 'button', class: 'btn btn-secondary', onclick: () => fileInput.click() },
     icon('upload', 14),
-    '选择文件',
+    t('import.chooseFile'),
   );
   const previewEl = h('div', { class: 'import-preview', id: 'import-preview' });
   const confirmButton = h(
     'button',
     { type: 'button', class: 'btn btn-primary import-confirm', id: 'import-confirm', disabled: true },
     icon('check', 14),
-    '确认导入',
+    t('import.confirm'),
   ) as HTMLButtonElement;
 
   const renderPreview = (message?: string, isError = false): void => {
@@ -2181,7 +2274,7 @@ function openImportModal(): void {
       return;
     }
     if (!preview) {
-      previewEl.appendChild(h('p', { class: 'import-message' }, '选择文件后在此预览导入结果。'));
+      previewEl.appendChild(h('p', { class: 'import-message' }, t('import.previewPlaceholder')));
       confirmButton.disabled = true;
       return;
     }
@@ -2190,29 +2283,45 @@ function openImportModal(): void {
       h(
         'div',
         { class: 'import-stats' },
-        h('span', { class: 'import-stat stat-added' }, '新增 ' + preview.added),
-        h('span', { class: 'import-stat stat-updated' }, '更新 ' + preview.updated),
-        h('span', { class: 'import-stat' }, '未变化 ' + preview.unchanged),
-        h('span', { class: 'import-stat' }, '跳过 ' + preview.skipped),
+        h('span', { class: 'import-stat stat-added' }, t('import.statAdded', { count: preview.added })),
+        h('span', { class: 'import-stat stat-updated' }, t('import.statUpdated', { count: preview.updated })),
+        h('span', { class: 'import-stat' }, t('import.statUnchanged', { count: preview.unchanged })),
+        h('span', { class: 'import-stat' }, t('import.statSkipped', { count: preview.skipped })),
       ),
     );
     if (preview.addedTitles.length > 0) {
-      previewEl.appendChild(h('p', { class: 'import-titles' }, '新增：' + summarizeTitles(preview.addedTitles)));
+      previewEl.appendChild(
+        h('p', { class: 'import-titles' }, t('import.addedTitles', { titles: summarizeTitles(preview.addedTitles) })),
+      );
     }
     if (preview.updatedTitles.length > 0) {
-      previewEl.appendChild(h('p', { class: 'import-titles' }, '更新：' + summarizeTitles(preview.updatedTitles)));
+      previewEl.appendChild(
+        h('p', { class: 'import-titles' }, t('import.updatedTitles', { titles: summarizeTitles(preview.updatedTitles) })),
+      );
     }
     if (preview.issues.length > 0) {
       const list = h('ul', { class: 'import-issues' });
       const shown = preview.issues.slice(0, 20);
       for (const entry of shown) {
         const where =
-          entry.row !== undefined ? '第 ' + entry.row + ' 行：' : entry.line !== undefined ? '第 ' + entry.line + ' 行：' : '';
+          entry.row !== undefined
+            ? t('import.rowPrefix', { row: entry.row })
+            : entry.line !== undefined
+              ? t('import.linePrefix', { line: entry.line })
+              : '';
         list.appendChild(h('li', { class: 'import-issue import-issue-' + entry.level }, where + entry.message));
       }
       previewEl.appendChild(list);
       if (preview.issues.length > shown.length) {
-        previewEl.appendChild(h('p', { class: 'import-titles' }, '另有 ' + (preview.issues.length - shown.length) + ' 条提示未显示。'));
+        previewEl.appendChild(
+          h(
+            'p',
+            { class: 'import-titles' },
+            plural('import.moreIssues.one', 'import.moreIssues.many', preview.issues.length - shown.length, {
+              count: preview.issues.length - shown.length,
+            }),
+          ),
+        );
       }
     }
     if (!preview.canCommit && preview.blockReason) {
@@ -2231,7 +2340,7 @@ function openImportModal(): void {
     if (providerChoice === 'auto') {
       const detected = autoDetectProvider(fileText);
       if (!detected) {
-        renderPreview('无法自动识别文件格式，请在上方手动选择导入格式。', true);
+        renderPreview(t('import.detectFailed'), true);
         return;
       }
       provider = detected.provider;
@@ -2239,13 +2348,16 @@ function openImportModal(): void {
       provider = PROVIDERS.find((entry) => entry.id === providerChoice) ?? null;
     }
     if (!provider) {
-      renderPreview('未知的导入格式。', true);
+      renderPreview(t('import.unknownFormat'), true);
       return;
     }
     try {
       preview = buildImportPreview({ text: fileText, fileName, provider, existingVault: state.vault });
     } catch (error) {
-      renderPreview('解析文件失败：' + (error instanceof Error ? error.message : '未知错误'), true);
+      renderPreview(
+        t('import.parseFailed', { message: error instanceof Error ? error.message : t('common.unknownError') }),
+        true,
+      );
       return;
     }
     renderPreview();
@@ -2264,10 +2376,10 @@ function openImportModal(): void {
     fileText = null;
     preview = null;
     if (file.size > MAX_IMPORT_FILE_BYTES) {
-      renderPreview('文件超过 20 MB 限制。', true);
+      renderPreview(t('import.tooLarge'), true);
       return;
     }
-    renderPreview('正在读取文件…');
+    renderPreview(t('import.reading'));
     void file.text().then(
       (text) => {
         fileText = text;
@@ -2275,14 +2387,17 @@ function openImportModal(): void {
       },
       (error: unknown) => {
         fileText = null;
-        renderPreview('读取文件失败：' + (error instanceof Error ? error.message : '未知错误'), true);
+        renderPreview(
+          t('import.readFailed', { message: error instanceof Error ? error.message : t('common.unknownError') }),
+          true,
+        );
       },
     );
   });
   confirmButton.addEventListener('click', () => {
     if (!preview?.canCommit || !preview.nextVault || confirmButton.disabled) return;
     const nextVault = preview.nextVault;
-    const summary = '已导入：新增 ' + preview.added + ' 个，更新 ' + preview.updated + ' 个';
+    const summary = t('toast.imported', { added: preview.added, updated: preview.updated });
     confirmButton.disabled = true;
     void writeStoredVault(nextVault).then(
       () => {
@@ -2296,31 +2411,34 @@ function openImportModal(): void {
         showToast(summary, 'success');
       },
       (error: unknown) => {
-        renderPreview('写入本地保险库失败：' + (error instanceof Error ? error.message : '未知错误'), true);
+        renderPreview(
+          t('import.writeFailed', { message: error instanceof Error ? error.message : t('common.unknownError') }),
+          true,
+        );
       },
     );
   });
 
   const modal = h(
     'div',
-    { class: 'modal import-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '导入保险库' },
+    { class: 'modal import-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('import.aria') },
     h(
       'div',
       { class: 'import-head' },
-      h('h2', { class: 'modal-title' }, '导入保险库'),
+      h('h2', { class: 'modal-title' }, t('import.title')),
       h(
         'button',
-        { type: 'button', class: 'icon-button', 'aria-label': '关闭导入对话框', title: '关闭', onclick: close },
+        { type: 'button', class: 'icon-button', 'aria-label': t('import.closeAria'), title: t('common.close'), onclick: close },
         icon('close', 16),
       ),
     ),
-    h('p', { class: 'import-desc' }, '支持 Crypt 备份、Apple Passwords、Chrome / Edge；文件只在本机解析。'),
+    h('p', { class: 'import-desc' }, t('import.desc')),
     h('div', { class: 'import-controls' }, providerSelect, pickButton, fileNameEl, fileInput),
     previewEl,
     h(
       'div',
       { class: 'import-actions' },
-      h('button', { type: 'button', class: 'btn btn-secondary', onclick: close }, '取消'),
+      h('button', { type: 'button', class: 'btn btn-secondary', onclick: close }, t('common.cancel')),
       confirmButton,
     ),
   );
@@ -2335,30 +2453,32 @@ function openImportModal(): void {
 
 function buildShell(): void {
   root = document.getElementById('app') as HTMLElement;
+  clear(root);
+  state.exportMenuOpen = false;
   appShell = h('div', { class: 'manager', id: 'manager' });
 
   const sidebarBackdrop = h('div', { class: 'sidebar-backdrop', onclick: () => setSidebarOpen(false) });
-  sidebarEl = h('aside', { class: 'sidebar', id: 'sidebar', 'aria-label': '保险库导航' });
+  sidebarEl = h('aside', { class: 'sidebar', id: 'sidebar', 'aria-label': t('sidebar.navAria') });
   menuButtonEl = h(
     'button',
     {
       type: 'button',
       class: 'icon-button menu-button',
-      title: '打开导航',
-      'aria-label': '打开导航',
+      title: t('header.menuOpen'),
+      'aria-label': t('header.menuOpen'),
       'aria-expanded': 'false',
       onclick: () => setSidebarOpen(!state.sidebarOpen),
     },
     icon('menu', 20),
   ) as HTMLButtonElement;
-  titleEl = h('h1', { id: 'view-title' }, '所有账号');
+  titleEl = h('h1', { id: 'view-title' }, t('sidebar.allAccounts'));
   subtitleEl = h('p', { id: 'view-subtitle' }, '');
   const headerActions = h('div', { class: 'header-actions' });
   const importButton = h(
     'button',
     { type: 'button', class: 'btn btn-secondary import-button', onclick: openImportModal },
     icon('upload', 15),
-    '导入',
+    t('header.import'),
   );
   exportWrapEl = h('div', { class: 'menu-wrap' });
   const exportButton = h(
@@ -2374,12 +2494,12 @@ function buildShell(): void {
       },
     },
     icon('download', 15),
-    '导出',
+    t('header.export'),
     icon('chevronDown', 13),
   );
   exportMenuEl = h(
     'div',
-    { class: 'export-menu', role: 'menu', 'aria-label': '导出选项' },
+    { class: 'export-menu', role: 'menu', 'aria-label': t('header.exportMenuAria') },
     ...EXPORT_FORMATS.map((format) =>
       h(
         'button',
@@ -2399,7 +2519,7 @@ function buildShell(): void {
         ),
       ),
     ),
-    h('div', { class: 'export-menu-note' }, '导出文件均为明文，请妥善保管'),
+    h('div', { class: 'export-menu-note' }, t('header.exportPlaintextNote')),
   );
   exportWrapEl.appendChild(exportButton);
   exportWrapEl.appendChild(exportMenuEl);
@@ -2407,7 +2527,7 @@ function buildShell(): void {
     'button',
     { type: 'button', class: 'btn btn-primary add-account-button', onclick: () => void openNewEditor() },
     icon('plus', 16),
-    '新增账号',
+    t('header.add'),
   );
   append(headerActions, [importButton, exportWrapEl, addButton]);
 
@@ -2422,14 +2542,15 @@ function buildShell(): void {
     id: 'search-input',
     class: 'input search-input',
     type: 'text',
-    placeholder: '搜索标题、用户名、URL、备注或标签',
+    value: state.query,
+    placeholder: t('search.placeholder'),
     autocomplete: 'off',
     spellcheck: 'false',
-    'aria-label': '搜索账号',
+    'aria-label': t('search.aria'),
   }) as HTMLInputElement;
   searchClearEl = h(
     'button',
-    { type: 'button', class: 'search-clear hidden', title: '清除搜索', 'aria-label': '清除搜索' },
+    { type: 'button', class: 'search-clear hidden', title: t('search.clear'), 'aria-label': t('search.clear') },
     icon('close', 15),
   ) as HTMLButtonElement;
   searchInputEl.addEventListener('input', () => {
@@ -2456,9 +2577,9 @@ function buildShell(): void {
   }) as HTMLInputElement;
   selectAllWrapEl = h(
     'label',
-    { class: 'select-all', for: 'select-all', title: '全选当前列表中的账号' },
+    { class: 'select-all', for: 'select-all', title: t('selectAll.title') },
     selectAllCheckboxEl,
-    '全选',
+    t('selectAll.label'),
   );
   const toolbar = h(
     'div',
@@ -2467,18 +2588,18 @@ function buildShell(): void {
     resultCountEl,
     selectAllWrapEl,
   );
-  bulkCountEl = h('span', { class: 'bulk-count', id: 'bulk-count' }, '已选 0 个账号');
+  bulkCountEl = h('span', { class: 'bulk-count', id: 'bulk-count' }, plural('bulk.selected.one', 'bulk.selected.many', 0));
   bulkDeleteButton = h(
     'button',
     { type: 'button', class: 'btn btn-ghost-danger btn-sm bulk-delete', onclick: () => void bulkDeleteSelected() },
     icon('trash', 12),
-    '批量删除',
+    t('bulk.delete'),
   ) as HTMLButtonElement;
   bulkBarEl = h(
     'div',
-    { class: 'bulk-bar hidden', id: 'bulk-bar', role: 'region', 'aria-label': '批量操作' },
+    { class: 'bulk-bar hidden', id: 'bulk-bar', role: 'region', 'aria-label': t('bulk.aria') },
     bulkCountEl,
-    h('button', { type: 'button', class: 'btn btn-ghost btn-sm bulk-clear', onclick: clearSelection }, '取消选择'),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-sm bulk-clear', onclick: clearSelection }, t('bulk.clear')),
     bulkDeleteButton,
   );
   accountListEl = h('div', { class: 'account-list', id: 'account-list' });
@@ -2498,14 +2619,16 @@ function buildShell(): void {
   });
   const mainColumn = h('div', { class: 'main-column' }, h('div', { class: 'main-top' }, contentHeader, toolbar, bulkBarEl), listScrollEl);
 
-  editorRegionEl = h('aside', { class: 'editor-region', id: 'editor-region', 'aria-label': '账号编辑面板' });
+  editorRegionEl = h('aside', { class: 'editor-region', id: 'editor-region', 'aria-label': t('editor.regionAria') });
   const editorBackdrop = h('div', { class: 'editor-backdrop', onclick: () => void attemptCloseEditor() });
 
   append(appShell, [sidebarBackdrop, sidebarEl, mainColumn, editorBackdrop, editorRegionEl]);
   modalRootEl = h('div', { id: 'modal-root' });
   toastRootEl = h('div', { class: 'toast-root', id: 'toast-root' });
   append(root, [appShell, modalRootEl, toastRootEl]);
+}
 
+function installGlobalListeners(): void {
   document.addEventListener('paste', (event) => {
     if (!state.editor || modalRootEl.childElementCount > 0) return;
     const items = event.clipboardData?.items;
@@ -2546,8 +2669,63 @@ function buildShell(): void {
   });
 }
 
-async function init(): Promise<void> {
+function applyLocale(locale: 'zh' | 'en'): void {
+  setLocale(locale);
+  document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
+  document.title = t('app.title');
+}
+
+function rerenderForLanguage(): void {
+  const listScroll = listScrollEl?.scrollTop ?? 0;
+  const sidebarScroll = sidebarNavEl?.scrollTop ?? 0;
+  const editorScroll = editorRegionEl?.scrollTop ?? 0;
+  const hadLanguageFocus =
+    document.activeElement instanceof HTMLElement && document.activeElement.id === 'language-select';
+  stopTotpTicker();
+  if (toastTimer !== undefined) {
+    window.clearTimeout(toastTimer);
+    toastTimer = undefined;
+  }
   buildShell();
+  if (state.sidebarOpen) setSidebarOpen(true);
+  renderSidebar();
+  if (sidebarNavEl) sidebarNavEl.scrollTop = sidebarScroll;
+  updateHeader();
+  renderList('top');
+  listScrollEl.scrollTop = listScroll;
+  renderEditor();
+  editorRegionEl.scrollTop = editorScroll;
+  if (hadLanguageFocus) {
+    window.requestAnimationFrame(() => document.getElementById('language-select')?.focus());
+  }
+}
+
+async function changeLocalePreference(preference: LocalePreference): Promise<void> {
+  localePreference = preference;
+  applyLocale(resolveLocale(preference, detectBrowserLanguage()));
+  rerenderForLanguage();
+  try {
+    await writeStoredLocalePreference(preference);
+  } catch (error) {
+    showToast(
+      t('toast.localeSaveFailed', { message: error instanceof Error ? error.message : t('common.unknownError') }),
+      'error',
+    );
+  }
+}
+
+async function init(): Promise<void> {
+  root = document.getElementById('app') as HTMLElement;
+  let storedPreference: LocalePreference = 'auto';
+  try {
+    storedPreference = await readStoredLocalePreference();
+  } catch {
+    storedPreference = 'auto';
+  }
+  localePreference = storedPreference;
+  applyLocale(resolveLocale(localePreference, detectBrowserLanguage()));
+  buildShell();
+  installGlobalListeners();
   try {
     if (window.sessionStorage.getItem(URL_EDITOR_MODE_KEY) === 'multiline') urlEditorMode = 'multiline';
   } catch {
@@ -2573,7 +2751,10 @@ async function init(): Promise<void> {
     // Ignore unavailable sessionStorage.
   }
   if (loadError) {
-    showToast('读取本地保险库失败：' + (loadError instanceof Error ? loadError.message : '未知错误'), 'error');
+    showToast(
+      t('toast.loadFailed', { message: loadError instanceof Error ? loadError.message : t('common.unknownError') }),
+      'error',
+    );
   }
 }
 

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { SchemaError, validateVault, VAULT_SCHEMA_VERSION } from '../schema';
 import type { Vault } from '../schema';
 import type { ImportedAccount, ProviderIssue, ProviderParseResult, VaultProvider } from './types';
@@ -60,21 +61,21 @@ function parse(input: string): ProviderParseResult {
   try {
     parsed = JSON.parse(input);
   } catch {
-    errors.push({ level: 'error', code: 'invalid_json', message: '无法解析 JSON 文件。' });
+    errors.push({ level: 'error', code: 'invalid_json', message: t('core.provider.invalid_json') });
     return { accounts, warnings, errors, skipped: 0, rowCount: 0 };
   }
   if (!isRecord(parsed)) {
-    errors.push({ level: 'error', code: 'not_crypt', message: '不是 Crypt 备份文件。' });
+    errors.push({ level: 'error', code: 'not_crypt', message: t('core.provider.not_crypt') });
     return { accounts, warnings, errors, skipped: 0, rowCount: 0 };
   }
   let vaultRaw: unknown;
   if (parsed.format !== undefined || parsed.formatVersion !== undefined) {
     if (parsed.format !== CRYPT_BACKUP_FORMAT) {
-      errors.push({ level: 'error', code: 'not_crypt', message: '不是 Crypt 备份文件（format 字段不匹配）。' });
+      errors.push({ level: 'error', code: 'not_crypt', message: t('core.provider.not_crypt_format') });
       return { accounts, warnings, errors, skipped: 0, rowCount: 0 };
     }
     if (parsed.formatVersion !== CRYPT_BACKUP_VERSION) {
-      errors.push({ level: 'error', code: 'unsupported_version', message: '不支持的 Crypt 备份版本。' });
+      errors.push({ level: 'error', code: 'unsupported_version', message: t('core.provider.unsupported_version') });
       return { accounts, warnings, errors, skipped: 0, rowCount: 0 };
     }
     vaultRaw = parsed.vault;
@@ -85,8 +86,8 @@ function parse(input: string): ProviderParseResult {
   try {
     vault = validateVault(vaultRaw);
   } catch (error) {
-    const detail = error instanceof SchemaError ? error.message : '格式无效';
-    errors.push({ level: 'error', code: 'invalid_vault', message: '备份内容校验失败：' + detail });
+    const detail = error instanceof SchemaError ? error.message : t('common.invalidFormat');
+    errors.push({ level: 'error', code: 'invalid_vault', message: t('core.provider.invalid_vault', { detail }) });
     return { accounts, warnings, errors, skipped: 0, rowCount: 0 };
   }
   for (const account of vault.accounts) {
@@ -111,8 +112,12 @@ function serialize(vault: Vault): string {
 
 export const cryptProvider: VaultProvider = {
   id: 'crypt',
-  displayName: 'Crypt 备份',
-  description: 'Crypt 自身的无损明文备份（JSON，format: crypt-backup v1，Vault v3）。',
+  get displayName() {
+    return t('provider.crypt.name');
+  },
+  get description() {
+    return t('provider.crypt.desc');
+  },
   kind: 'json',
   accept: '.json,application/json',
   exportFileBase: 'crypt-backup',

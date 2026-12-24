@@ -8,8 +8,10 @@ verification-code forms on web pages.
 
 There is no server, native host, Apple ID login, telemetry, analytics, remote
 font/script/WASM, or any other network request at runtime. The extension UI is
-in Simplified Chinese; source code, tests, docs and commit messages are in
-English.
+bilingual Simplified Chinese / English, switches live from the sidebar language
+selector (Browser default / 中文 / English), remembers the manual choice locally,
+and otherwise follows the browser UI language. Source code, tests, docs and
+commit messages are in English.
 
 ## What is in 0.3.0
 
@@ -17,7 +19,10 @@ English.
   `panel.html` in a complete browser tab. The compact, adaptive layout is
   designed for hundreds of accounts: 224 px sidebar (derived sites, tags), ~36 px
   account rows, grouped list, search, inline editor drawer, live TOTP preview,
-  copy code, local TOTP QR dialog, and clipboard/file QR import.
+  copy code, local TOTP QR dialog, and clipboard/file QR import. Every panel
+  surface (list, editor, dialogs, import preview, validation/toasts, empty states,
+  provider names/descriptions, tooltips) plus manifest metadata and datalist
+  fallback labels is localized in Simplified Chinese and English.
 - **Accounts-first storage (schema v3).** `Vault { schemaVersion: 3, accounts: [] }`
   with `Account { id, title, username, password, totp?, urls[], notes?, tags? }`.
   No stored Site/hosts/email/FillPolicy/import provenance. `urls[]` is the sole
@@ -61,7 +66,9 @@ English.
   `otpauth://` link. Nothing reads the clipboard automatically. Manifest V3's
   default strict CSP is kept and the production panel/autofill bundle has no
   runtime network code; the panel bundles the Apache-2.0 `jsQR` decoder locally
-  for offline QR-image recognition.
+  for offline QR-image recognition. The language preference needs no extra
+  permission: it is stored in the existing IndexedDB database under a separate
+  `preferences` record and shared with the background/content script.
 
 ## Install in Helium (Fedora)
 
@@ -113,10 +120,21 @@ is committed.
 
 ### Management panel (`panel.html`)
 
+- **Language:** the sidebar footer has a `语言 / Language` selector with
+  **Follow browser / 跟随浏览器**, **中文**, and **English**. The default
+  `auto` setting resolves from `chrome.i18n.getUILanguage()` (falling back to
+  `navigator.languages`), mapping `zh-*` to Simplified Chinese and everything
+  else to English. Switching applies immediately without reloading, preserves the
+  open editor draft/dirty state, list/sidebar/editor scroll, search and
+  selection; the preference is persisted in IndexedDB
+  (`vault` store → key `preferences` → `{ locale: 'auto' | 'zh' | 'en' }`) and
+  survives clear-vault. Manifest description/action title use `_locales`
+  (browser UI language); multi-match autofill datalist fallback labels follow the
+  resolved preference returned by the worker.
 - **Sidebar:** all accounts count, derived site groups (registrable domain of
-  the first parseable URL; ungrouped accounts last as `无站点`), tags with
-  counts. Search covers title, username, URLs/hosts, notes and tags; passwords
-  are never searchable or rendered in the list.
+  the first parseable URL; ungrouped accounts last, shown as `无站点` / `No site`),
+  tags with counts. Search covers title, username, URLs/hosts, notes and tags;
+  passwords are never searchable or rendered in the list.
 - **Scrolling and batch operations:** the list and sidebar nav preserve their scroll positions across in-panel re-renders (delete/edit/import/sidebar filter clicks) and across a full page reload (stored per tab in `sessionStorage`); changing filter/search resets scroll to top. Every row has a selection checkbox, and the toolbar offers `全选` for the current filtered/searched list. Selecting any row shows a contextual bar (`已选 N 个账号` / `取消选择` / `批量删除`); batch delete confirms with the exact count, removes the selected accounts from IndexedDB, clears selection and keeps the scroll position. Clicking a checkbox never opens the editor.
 - **Clear vault (double confirmation):** the sidebar footer has a `清空保险库` button (disabled when empty). It asks twice (summary with account count, then a final irreversible-action confirmation), clears IndexedDB and returns the panel to the empty state; useful for debugging/resetting.
 - **Editor drawer:** create, edit and delete accounts: title, username, password
@@ -235,6 +253,8 @@ interface Account {
 ```
 
 Stored plainly in IndexedDB `crypt-local` → store `vault` → key `data`.
+The same store keeps UI preferences under key `preferences` (`{ locale }`);
+clear-vault deletes only the `data` record so language choice is preserved.
 Validation rejects unknown fields, duplicate ids/tags, normalizes TOTP and
 canonicalizes URLs to origins (`https://example.com/login` → `https://example.com`,
 userinfo/path/query/fragment dropped, non-default ports kept); path-only URL
@@ -275,9 +295,10 @@ escaped quotes, multi-line fields; malformed quoting blocks import).
   warning.
 - **Messaging:** content scripts send `CRYPT_GET_MATCHES` / `CRYPT_GET_OTP`; the
   worker validates `sender.id` and `sender.tab`, matches against
-  `sender.url`, returns only matched account credentials per frame, and computes
-  TOTP codes on demand without sending TOTP secrets to the page. Page scripts
-  cannot call extension messaging from the isolated world.
+  `sender.url`, returns only matched account credentials per frame plus the
+  resolved UI locale, and computes TOTP codes on demand without sending TOTP
+  secrets to the page. Page scripts cannot call extension messaging from the
+  isolated world.
 - **No auto-submit, no logging, no password/TOTP rendering in lists or native
   suggestions.**
 
@@ -325,12 +346,14 @@ crypt/
 ├── schema/vault.schema.json     # Vault v3 JSON Schema
 ├── docs/DESIGN.md               # storage/import/autofill design rationale
 ├── public/manifest.json         # MV3, clipboardRead, toolbar action, content script, key
+├── public/_locales/             # en + zh_CN manifest messages
 ├── panel.html                   # full-page management panel entry
 ├── scripts/                     # extension-id, PSL refresh, icon generator
 ├── src/
 │   ├── background.ts            # toolbar → panel; credential/TOTP replies from v3 vault
 │   ├── content/autofill.ts      # silent autofill + native datalist suggestions
 │   ├── core/
+│   │   ├── i18n.ts              # zh/en dictionaries, browser-language resolution, t()
 │   │   ├── schema.ts            # Vault v3 types, validation, derived scope/grouping
 │   │   ├── model.ts             # TOTP types shared with totp.ts
 │   │   ├── csv.ts, totp.ts      # RFC 4180 CSV, Base32/otpauth/TOTP + toOtpAuthUri
@@ -350,7 +373,7 @@ crypt/
 
 ```bash
 npm test
-# 10 test files, 124 tests, all passing (no browser required)
+# 11 test files, 129 tests, all passing (no browser required)
 ```
 
 - `tests/providers.test.ts`: registry/detection; Apple, Chrome and Crypt
@@ -368,9 +391,13 @@ npm test
 - `tests/manager-qr.test.ts`: offline QR encoder + jsQR image decoding
   (versions up to 40, UTF-8, capacity limit, otpauth round-trip, inverted/blank
   pixels).
+- `tests/i18n.test.ts`: browser-language resolution (zh-*/en), runtime
+  dictionary switching, interpolation/plurals, localized provider/export names,
+  parser/planner diagnostics and dynamic TOTP error messages.
 - `tests/csv.test.ts`, `tests/domain-psl.test.ts`, `tests/totp.test.ts`,
   `tests/manifest.test.ts`: parser, PSL/domain, TOTP vectors, MV3 contract
-  (only `clipboardRead`, full-page action, default CSP, stable key).
+  (only `clipboardRead`, full-page action, default CSP, stable key) and
+  `_locales` manifest messages.
 
 Fixtures are synthetic with no real credentials; never commit real exports.
 
@@ -379,24 +406,33 @@ Fixtures are synthetic with no real credentials; never commit real exports.
 Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
 45**:
 
-- **Production panel flow — 45 browser checks passed:** empty production state
-  with 导入 + 新增账号 quick actions (empty-state 导入 opens the import dialog;
-  no prototype reset), Apple Passwords import preview → 5 accounts persisted as
-  v3 in IndexedDB and grouped by derived site (imported URLs canonicalized to
-  origins), reload persistence, edit (multi-line URL toggle with existing URL
-  loaded, live derived host preview for multi-line edits, switching back to
-  per-row inputs preserving lines, tag/note/password reveal) saved to IndexedDB,
-  Chrome / Edge merge (3 updated; TOTP, tags and extra URLs preserved), exports
-  for Crypt 备份 / Apple Passwords / Chrome / Edge (filenames, split Apple rows:
-  6 rows for 5 accounts with two Example Forum rows, repeated fields, TOTP URIs
-  and no Other URLs note; Chrome note extras), modified Crypt backup import
-  (1 added, 5 unchanged, id/tags preserved), no-op re-import blocked, unknown
-  CSV/manual provider errors, legacy v1 IndexedDB payload migrated to v3,
-  row-level delete buttons open the confirmation dialog directly (cancel keeps
-  data; confirm removes account/UI without opening the editor), editor delete
-  still works, clear-vault double confirmation (cancel on first/second dialog
-  keeps data; confirming both clears IndexedDB, resets UI to empty state,
-  disables the clear button), zero page errors and zero external requests.
+- **Production panel flow — 58 browser checks passed:** browser default en-US
+  starts in English and auto resolves from the browser locale; English initial
+  copy (sidebar, header, search, empty-state Import / New account, language
+  selector with Browser default selected), localized manifest description/action
+  title, manual switch to Chinese re-rendering the whole panel live, preference
+  persisted in `preferences` and surviving reload, `auto` returning to English,
+  switching to English mid-edit preserving the unsaved draft/dirty state/URL
+  mode, English editor sections/tooltips, English export menu and import dialog
+  provider options, plus the full existing panel flow:
+  empty production state with 导入 + 新增账号 quick actions (empty-state 导入
+  opens the import dialog; no prototype reset), Apple Passwords import preview →
+  5 accounts persisted as v3 in IndexedDB and grouped by derived site (imported
+  URLs canonicalized to origins), reload persistence, edit (multi-line URL toggle
+  with existing URL loaded, live derived host preview for multi-line edits,
+  switching back to per-row inputs preserving lines, tag/note/password reveal)
+  saved to IndexedDB, Chrome / Edge merge (3 updated; TOTP, tags and extra URLs
+  preserved), exports for Crypt 备份 / Apple Passwords / Chrome / Edge (filenames,
+  split Apple rows: 6 rows for 5 accounts with two Example Forum rows, repeated
+  fields, TOTP URIs and no Other URLs note; Chrome note extras), modified Crypt
+  backup import (1 added, 5 unchanged, id/tags preserved), no-op re-import
+  blocked, unknown CSV/manual provider errors, legacy v1 IndexedDB payload
+  migrated to v3, row-level delete buttons open the confirmation dialog directly
+  (cancel keeps data; confirm removes account/UI without opening the editor),
+  editor delete still works, clear-vault double confirmation (cancel on
+  first/second dialog keeps data; confirming both clears the vault record,
+  resets UI to empty state, preserves language preference and disables the clear
+  button), zero page errors and zero external requests.
 - **Scroll and batch flow — 16 browser checks passed:** with 40 seeded accounts in a
   short viewport, row columns align with the new checkbox column; deleting a row
   keeps `scrollTop` (620 → 620); a full page reload restores the saved scroll
@@ -420,6 +456,11 @@ Built `dist/` was loaded unpacked in **Helium 0.23.4.1 (Chromium 159) on Fedora
   from one selection and clears OTP when switching to a non-TOTP account;
   localhost single match fills silently; unmatched host gets no fill and no
   injected elements.
+- **Autofill localization — 2 browser checks passed:** with duplicate-title,
+  username-less accounts on a multi-match page, native datalist labels show
+  `No username` under browser-default English and `无用户名` after writing the
+  manual `{ locale: 'zh' }` preference to IndexedDB, verifying worker → content
+  script locale propagation without extra permissions.
 
 ### Updating offline PSL and icons
 

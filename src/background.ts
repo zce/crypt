@@ -1,6 +1,7 @@
 import { findAutofillMatches } from './core/autofill/match';
 import { generateTotpNow } from './core/totp';
-import { readStoredVault } from './core/storage/idb';
+import { readStoredLocalePreference, readStoredVault } from './core/storage/idb';
+import { detectBrowserLanguage, resolveLocale } from './core/i18n';
 
 /**
  * Minimal MV3 service worker:
@@ -24,6 +25,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     void (async () => {
       try {
         const vault = await readStoredVault();
+        const preference = await readStoredLocalePreference().catch(() => 'auto' as const);
         const matches = findAutofillMatches(vault.accounts, sender.url ?? '');
         sendResponse({
           matches: matches.map((account) => ({
@@ -33,6 +35,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
             password: account.password,
             hasTotp: Boolean(account.totp),
           })),
+          locale: resolveLocale(preference, detectBrowserLanguage()),
         });
       } catch {
         sendResponse({ matches: [] });

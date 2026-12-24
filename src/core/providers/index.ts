@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { appleProvider } from './apple';
 import { chromeProvider } from './chrome';
 import { cryptProvider } from './crypt';
@@ -24,24 +25,36 @@ export interface ExportFormat {
 export const EXPORT_FORMATS: readonly ExportFormat[] = [
   {
     id: cryptProvider.id,
-    displayName: cryptProvider.displayName,
-    description: '完整保留 Vault v3 的明文备份（JSON）',
+    get displayName() {
+      return cryptProvider.displayName;
+    },
+    get description() {
+      return t('export.crypt.desc');
+    },
     exportFileBase: cryptProvider.exportFileBase,
     exportExtension: cryptProvider.exportExtension,
     serialize: cryptProvider.serialize,
   },
   {
     id: appleProvider.id,
-    displayName: appleProvider.displayName,
-    description: 'Title, URL, Username, Password, Notes, OTPAuth；多 URL 按行拆分',
+    get displayName() {
+      return appleProvider.displayName;
+    },
+    get description() {
+      return t('export.apple.desc');
+    },
     exportFileBase: appleProvider.exportFileBase,
     exportExtension: appleProvider.exportExtension,
     serialize: appleProvider.serialize,
   },
   {
     id: chromeProvider.id,
-    displayName: chromeProvider.displayName,
-    description: 'name, url, username, password, note；不含 TOTP',
+    get displayName() {
+      return chromeProvider.displayName;
+    },
+    get description() {
+      return t('export.chrome.desc');
+    },
     exportFileBase: chromeProvider.exportFileBase,
     exportExtension: chromeProvider.exportExtension,
     serialize: chromeProvider.serialize,

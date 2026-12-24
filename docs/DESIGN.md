@@ -44,7 +44,10 @@ interface Account {
 Validation rejects unknown properties, enforces unique ids/URLs/tags and
 normalizes TOTP. No stored email, hosts, siteId, FillPolicy, provenance or
 conflict fields. Storage is plaintext in IndexedDB `crypt-local`; a legacy
-0.2.x payload (`schemaVersion: 1, items`) is migrated once on read.
+0.2.x payload (`schemaVersion: 1, items`) is migrated once on read. The same
+`vault` object store holds a small `preferences` record (`{ locale }` for the
+UI language) so the background worker can read it without adding the `storage`
+permission; clear-vault deletes only the `data` record.
 
 ## 3. Derived host scope and grouping
 
@@ -140,9 +143,37 @@ confirmation. The sidebar
 footer offers a
 `清空保险库` action for debugging/reset, guarded by two sequential confirmation
 dialogs (count summary, then irreversible-action confirmation) before clearing
-IndexedDB.
+the vault record (language preference is preserved).
 
-## 7. Standards landscape
+## 7. Internationalization
+
+- **Single runtime dictionary.** `src/core/i18n.ts` owns typed zh/en dictionaries
+  (`MessageKey` is derived from the zh table, and `en` is checked as
+  `Record<MessageKey, string>`), `t(key, vars)`, `plural(...)`, and
+  `resolveLocale(preference, browserLanguage)`. `detectBrowserLanguage()` prefers
+  `chrome.i18n.getUILanguage()` and falls back to `navigator.languages`; any
+  `zh-*` locale resolves to Simplified Chinese, everything else to English.
+  Provider names/descriptions and export-menu descriptions are locale-aware
+  getters, and core diagnostics (CSV, TOTP, providers, planner, storage, legacy
+  migration) are generated through `t()`; `TotpError.message` is a getter so
+  already-created errors follow a locale switch.
+- **Preference and propagation.** The sidebar footer selector offers
+  `auto` / `zh` / `en` and persists `{ locale }` under IndexedDB
+  `crypt-local` → store `vault` → key `preferences`. The background
+  `CRYPT_GET_MATCHES` reply includes the resolved locale alongside matched
+  credentials, which the content script uses for datalist fallback labels
+  (`No username` / `无用户名`, `Untitled account` / `未命名账号`). Manifest
+  description and toolbar title use `public/_locales/{en,zh_CN}/messages.json`;
+  browser chrome strings follow the browser UI language while the in-panel
+  selector controls all panel/editor/dialog copy.
+- **Live switching.** Changing the preference updates `document.documentElement.lang`
+  and `document.title`, rebuilds the shell with the new locale (global document
+  listeners are installed once), and re-renders sidebar, header, list and open
+  editor while preserving the draft/dirty state, URL editor mode, search,
+  selection and list/sidebar/editor scroll positions. No page reload is needed;
+  the modal overlay prevents changing language while a dialog is open.
+
+## 8. Standards landscape
 
 | Area | Standard / status | Relevance |
 | --- | --- | --- |
@@ -153,7 +184,7 @@ IndexedDB.
 | OTP URI | otpauth:// de facto; IETF draft (not RFC) | Parsed on import / generated on export and QR. |
 | CSV exports | No universal standard | Vendor adapters: Apple, Chrome/Edge. |
 
-## 8. Remaining / future work
+## 9. Remaining / future work
 
 1. FillPolicy beyond host scope (explicit per-site choice rules, if ever needed).
 2. More providers (Firefox, Bitwarden, KeePassXC) and CXF/CXP adapter.

@@ -19,9 +19,20 @@ describe('MV3 manifest contract', () => {
 
   it('opens a full-page management panel from the toolbar action instead of a popup', () => {
     expect(manifest.action.default_popup).toBeUndefined();
-    expect(manifest.action.default_title).toContain('Crypt');
+    expect(manifest.action.default_title).toBe('__MSG_actionTitle__');
     expect(manifest.options_ui).toEqual({ page: 'panel.html', open_in_tab: true });
     expect(manifest.background).toEqual({ service_worker: 'background.js', type: 'module' });
+  });
+
+  it('localizes extension metadata for English and Simplified Chinese browsers', () => {
+    expect(manifest.default_locale).toBe('en');
+    expect(manifest.description).toBe('__MSG_extensionDescription__');
+    const en = JSON.parse(readFileSync(new URL('public/_locales/en/messages.json', root), 'utf8'));
+    const zh = JSON.parse(readFileSync(new URL('public/_locales/zh_CN/messages.json', root), 'utf8'));
+    expect(en.actionTitle.message).toContain('Crypt');
+    expect(zh.actionTitle.message).toContain('Crypt');
+    expect(en.extensionDescription.message).toContain('autofill');
+    expect(zh.extensionDescription.message).toContain('自动填充');
   });
 
   it('injects the silent autofill content script on http/https pages and frames', () => {

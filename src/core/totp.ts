@@ -1,3 +1,5 @@
+import { t } from './i18n';
+import type { MessageKey } from './i18n';
 import type { TotpAlgorithm, TotpConfig } from './model';
 
 export type TotpErrorCode =
@@ -14,11 +16,18 @@ export type TotpErrorCode =
 /** Error messages are safe to display: they never contain secrets or raw URIs. */
 export class TotpError extends Error {
   readonly code: TotpErrorCode;
+  readonly messageKey: MessageKey;
 
-  constructor(code: TotpErrorCode, message: string) {
-    super(message);
+  constructor(code: TotpErrorCode, messageKey: MessageKey) {
+    super(t(messageKey));
     this.name = 'TotpError';
     this.code = code;
+    this.messageKey = messageKey;
+    Object.defineProperty(this, 'message', {
+      configurable: true,
+      enumerable: false,
+      get: () => t(messageKey),
+    });
   }
 }
 
@@ -39,18 +48,18 @@ export const DEFAULT_TOTP_PERIOD = 30;
  */
 export function normalizeBase32Secret(input: string): string {
   const compact = input.replace(/\s+/g, '').toUpperCase();
-  if (!compact) throw new TotpError('missing_secret', '缺少 TOTP secret');
+  if (!compact) throw new TotpError('missing_secret', 'core.totp.missing_secret');
   const match = /^([A-Z2-7]+)(=*)$/.exec(compact);
-  if (!match) throw new TotpError('invalid_secret', 'TOTP secret 不是有效的 Base32');
+  if (!match) throw new TotpError('invalid_secret', 'core.totp.invalid_secret');
   const body = match[1]!;
   const padding = match[2]!;
   if (padding) {
     if (padding.length > 6 || (body.length + padding.length) % 8 !== 0) {
-      throw new TotpError('invalid_secret', 'TOTP secret 的 Base32 padding 无效');
+      throw new TotpError('invalid_secret', 'core.totp.invalid_padding');
     }
   }
   if (body.length % 8 === 1) {
-    throw new TotpError('invalid_secret', 'TOTP secret 的 Base32 长度无效');
+    throw new TotpError('invalid_secret', 'core.totp.invalid_length');
   }
   return body;
 }
@@ -63,7 +72,7 @@ export function decodeBase32Secret(input: string): Uint8Array<ArrayBuffer> {
   let bits = 0;
   for (const char of normalized) {
     const value = BASE32_ALPHABET.indexOf(char);
-    if (value < 0) throw new TotpError('invalid_secret', 'TOTP secret 不是有效的 Base32');
+    if (value < 0) throw new TotpError('invalid_secret', 'core.totp.invalid_secret');
     buffer = (buffer << 5) | value;
     bits += 5;
     if (bits >= 8) {
@@ -71,7 +80,7 @@ export function decodeBase32Secret(input: string): Uint8Array<ArrayBuffer> {
       bytes.push((buffer >> bits) & 0xff);
     }
   }
-  if (bytes.length === 0) throw new TotpError('invalid_secret', 'TOTP secret 太短');
+  if (bytes.length === 0) throw new TotpError('invalid_secret', 'core.totp.too_short');
   return Uint8Array.from(bytes);
 }
 
@@ -79,15 +88,15 @@ function parseAlgorithm(raw: string | null): TotpAlgorithm {
   if (raw === null || raw.trim() === '') return DEFAULT_TOTP_ALGORITHM;
   const compact = raw.trim().toUpperCase().replaceAll('-', '');
   if (compact === 'SHA1' || compact === 'SHA256' || compact === 'SHA512') return compact;
-  throw new TotpError('invalid_algorithm', '不支持的 TOTP 算法（仅支持 SHA1、SHA256、SHA512）');
+  throw new TotpError('invalid_algorithm', 'core.totp.invalid_algorithm');
 }
 
-function parseInteger(raw: string | null, fallback: number, min: number, max: number, code: TotpErrorCode, message: string): number {
+function parseInteger(raw: string | null, fallback: number, min: number, max: number, code: TotpErrorCode, messageKey: MessageKey): number {
   if (raw === null || raw.trim() === '') return fallback;
   const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) throw new TotpError(code, message);
+  if (!/^\d+$/.test(trimmed)) throw new TotpError(code, messageKey);
   const value = Number.parseInt(trimmed, 10);
-  if (!Number.isSafeInteger(value) || value < min || value > max) throw new TotpError(code, message);
+  if (!Number.isSafeInteger(value) || value < min || value > max) throw new TotpError(code, messageKey);
   return value;
 }
 
@@ -97,10 +106,10 @@ export function normalizeTotpConfig(input: Partial<TotpConfig> & { secret: strin
   const algorithm = parseAlgorithm(input.algorithm ?? null);
   const digits = input.digits === undefined
     ? DEFAULT_TOTP_DIGITS
-    : parseInteger(String(input.digits), DEFAULT_TOTP_DIGITS, 6, 8, 'invalid_digits', 'TOTP digits 必须为 6–8 的整数');
+    : parseInteger(String(input.digits), DEFAULT_TOTP_DIGITS, 6, 8, 'invalid_digits', 'core.totp.invalid_digits');
   const period = input.period === undefined
     ? DEFAULT_TOTP_PERIOD
-    : parseInteger(String(input.period), DEFAULT_TOTP_PERIOD, 1, 3600, 'invalid_period', 'TOTP period 必须为 1–3600 的整数');
+    : parseInteger(String(input.period), DEFAULT_TOTP_PERIOD, 1, 3600, 'invalid_period', 'core.totp.invalid_period');
   const config: TotpConfig = { secret, algorithm, digits, period };
   const issuer = input.issuer?.trim();
   const account = input.account?.trim();
@@ -113,7 +122,7 @@ function safeDecodeLabel(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
-    throw new TotpError('invalid_uri', 'otpauth:// URI 的标签编码无效');
+    throw new TotpError('invalid_uri', 'core.totp.invalid_label');
   }
 }
 
@@ -124,19 +133,19 @@ function safeDecodeLabel(value: string): string {
  */
 export function parseOtpAuthUri(uri: string): TotpConfig {
   const trimmed = uri.trim();
-  if (!trimmed) throw new TotpError('invalid_uri', 'otpauth:// URI 为空');
+  if (!trimmed) throw new TotpError('invalid_uri', 'core.totp.empty_uri');
   let url: URL;
   try {
     url = new URL(trimmed);
   } catch {
-    throw new TotpError('invalid_uri', 'otpauth:// URI 格式无效');
+    throw new TotpError('invalid_uri', 'core.totp.invalid_uri');
   }
   if (url.protocol.toLowerCase() !== 'otpauth:') {
-    throw new TotpError('not_otpauth', 'TOTP 值不是 otpauth:// URI');
+    throw new TotpError('not_otpauth', 'core.totp.not_otpauth');
   }
   const type = url.hostname.toLowerCase();
   if (type !== 'totp') {
-    throw new TotpError('unsupported_type', '仅支持 otpauth://totp/，不支持 HOTP 或其他类型');
+    throw new TotpError('unsupported_type', 'core.totp.unsupported_type');
   }
 
   const rawLabel = safeDecodeLabel(url.pathname.replace(/^\/+/, ''));
@@ -152,7 +161,7 @@ export function parseOtpAuthUri(uri: string): TotpConfig {
 
   const queryIssuer = url.searchParams.get('issuer')?.trim() || undefined;
   const secretRaw = url.searchParams.get('secret');
-  if (!secretRaw) throw new TotpError('missing_secret', 'otpauth:// URI 缺少 secret 参数');
+  if (!secretRaw) throw new TotpError('missing_secret', 'core.totp.missing_uri_secret');
 
   const algorithm = parseAlgorithm(url.searchParams.get('algorithm'));
   const digits = parseInteger(
@@ -161,7 +170,7 @@ export function parseOtpAuthUri(uri: string): TotpConfig {
     6,
     8,
     'invalid_digits',
-    'TOTP digits 必须为 6–8 的整数',
+    'core.totp.invalid_digits',
   );
   const period = parseInteger(
     url.searchParams.get('period'),
@@ -169,7 +178,7 @@ export function parseOtpAuthUri(uri: string): TotpConfig {
     1,
     3600,
     'invalid_period',
-    'TOTP period 必须为 1–3600 的整数',
+    'core.totp.invalid_period',
   );
   const secret = normalizeBase32Secret(secretRaw);
 
@@ -183,10 +192,10 @@ export function parseOtpAuthUri(uri: string): TotpConfig {
 /** Accepts an otpauth:// URI or a raw Base32 secret (Proton Pass compatibility). */
 export function parseTotpValue(value: string): TotpConfig {
   const trimmed = value.trim();
-  if (!trimmed) throw new TotpError('invalid_input', 'TOTP 值为空');
+  if (!trimmed) throw new TotpError('invalid_input', 'core.totp.empty_value');
   if (/^otpauth:/i.test(trimmed)) return parseOtpAuthUri(trimmed);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
-    throw new TotpError('invalid_input', 'TOTP 值不是 otpauth:// URI 或 Base32 secret');
+    throw new TotpError('invalid_input', 'core.totp.invalid_value');
   }
   return normalizeTotpConfig({ secret: normalizeBase32Secret(trimmed) });
 }
@@ -242,7 +251,7 @@ export async function generateTotpCode(
 ): Promise<string> {
   const config = normalizeTotpConfig(totp);
   if (!Number.isFinite(epochSeconds) || epochSeconds < 0) {
-    throw new TotpError('invalid_period', 'TOTP 时间戳无效');
+    throw new TotpError('invalid_period', 'core.totp.invalid_timestamp');
   }
   const counter = BigInt(Math.floor(epochSeconds / config.period));
   const key = await cryptoImpl.subtle.importKey(
