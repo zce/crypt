@@ -9,7 +9,6 @@
 
 import { evidenceOfText, fieldEvidence, type FieldEvidence, type FieldFacts } from './hints';
 
-export type FieldRole = 'username' | 'password' | 'otp-single' | 'otp-segment';
 export type DecisionReason =
   | 'explicit-autocomplete'
   | 'password-type'
