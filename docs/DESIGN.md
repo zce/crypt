@@ -1,6 +1,6 @@
 # Crypt design notes
 
-Status: **implemented in production (0.3.0)**. This document records the
+Status: **implemented in production (0.3.1)**. This document records the
 storage, provider/import and autofill decisions from the schema v3 and
 management-panel prototypes.
 

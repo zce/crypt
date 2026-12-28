@@ -13,8 +13,9 @@ selector (Browser default / 中文 / English), remembers the manual choice local
 and otherwise follows the browser UI language. Source code, tests, docs and
 commit messages are in English.
 
-## What is in 0.3.0
+## What is in 0.3.1
 
+- **Safer autofill field roles.** Autofill rules now separate lexical evidence, exclusive field-role decisions and validated fill planning: explicit OTP fields never receive usernames, arbitrary `data-*`/class metadata is ignored, and conflicting field evidence is skipped instead of guessed. This fixes verification-code fields (such as React Aria `autocomplete="one-time-code"` inputs carrying login metadata) that previously received the account username.
 - **Full-page management panel only.** Clicking the toolbar icon opens
   `panel.html` in a complete browser tab. The compact, adaptive layout is
   designed for hundreds of accounts: 224 px sidebar (derived sites, tags), ~36 px
