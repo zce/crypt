@@ -110,18 +110,24 @@ resulting Vault v3 happens before any commit.
   exact host first, then longest matched scope, then title/id) and returns only
   matched credentials to the content script. TOTP codes are generated on demand
   in the worker via `CRYPT_GET_OTP`.
-- One match: silent, non-destructive fill of username/password/TOTP using form
-  heuristics (visibility, input types/autocomplete/inputmode/name/id/placeholder/
-  aria-label/aria-labelledby/labels/title/data-*, after-password fallback,
-  phone-number usernames, multi-step SPA, frames, single/segmented OTP inputs).
-  `type=text` inputs with explicit password hints (name/id/aria-label/label/
-  placeholder/autocomplete such as Google's `name=Passwd` + password aria-label)
-  are treated as password fields, so password-only steps fill even without a
-  username input. Explicit OTP fields (`autocomplete=one-time-code`, OTP/TOTP/
-  2FA/verification-code labels) take precedence over username signals from
-  framework metadata such as `data-login-web-auth-control` and are never filled
-  as usernames. Noisy signup/search/newsletter contexts and pages with 2+
-  visible password fields are skipped; Shadow DOM and contenteditable are not
+- One match: silent, non-destructive fill of username/password/TOTP using
+  structured form heuristics (visibility, input types, parsed autocomplete tokens,
+  inputmode/name/id/placeholder/aria-label/aria-labelledby/labels/title,
+  after-password fallback, phone-number usernames, multi-step SPA, frames,
+  single/segmented OTP inputs). Field rules are split into pure `hints.ts`
+  (lexical evidence), `classification.ts` (one exclusive role per field;
+  contradictions become `ambiguous` and are skipped) and `plan.ts` (role-scoped
+  ranking plus validated disjoint FillPlan); `autofill.ts` is the DOM adapter.
+  See [`AUTOFILL.md`](AUTOFILL.md) for the rule-authoring workflow and
+  invariants. `type=text` inputs with explicit password hints (name/id/aria-label/
+  label/placeholder/autocomplete such as Google's `name=Passwd` + password
+  aria-label) are treated as password fields, so password-only steps fill even
+  without a username input. Explicit OTP fields (parsed
+  `autocomplete=one-time-code`, OTP/TOTP/2FA/verification-code labels) take
+  precedence over username words and arbitrary `data-*`/class metadata is
+  ignored; a recognized OTP field with unsupported structure never falls back to
+  username. Noisy signup/search/newsletter contexts and pages with 2+ visible
+  password fields are skipped; Shadow DOM and contenteditable are not
   traversed. Zero injected elements.
 - Multiple matches: no custom UI. One hidden datalist element with options for
   the matching accounts is bound to the username input (or single OTP input, or

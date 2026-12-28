@@ -249,26 +249,25 @@ registrable domain.
 **Single matching account → silent fill:** zero injected elements. Fills the
 username/password fields on login forms, username-only first steps, password-only
 steps, and fresh TOTP codes in single or 4–10 segmented OTP inputs (single or
-multi-step, late SPA forms, cross-origin iframes). **Field detection rules:**
-candidate username inputs are visible, editable `input` elements of type
-`text`, `email`, `tel` or `search` (excluding `maxlength=1` OTP boxes);
-`type=text` inputs explicitly labelled as passwords (for example Google's
-`name=Passwd` with an `输入您的密码` / password aria-label) are treated as
-password fields; hints are read from
-`autocomplete`, `inputmode`, `name`, `id`, `placeholder`, `aria-label`,
-`aria-labelledby` referenced text, associated `<label>` text, `title`, `data-*`
-and class names. Inputs are scored (email type, username/email autocomplete,
-email inputmode, username/email/login/account/phone/手机/电话 hints, same-form
-and proximity bonuses; fields after the password input get a smaller fallback
-score) and the highest-scoring field is used. Fields with
-`autocomplete="one-time-code"` or explicit OTP/verification-code hints are never
-treated as usernames even when framework metadata such as
-`data-login-web-auth-control` contains words like `login`; weaker OTP-only hints
-are also excluded. Noisy hints/forms (search, coupon, newsletter, signup,
-forgot/reset, etc.) are skipped, and pages with 2+ visible password fields are
-left alone. Never overwrites non-empty fields, never
-submits forms, never logs credentials, and skips signup/search/newsletter/noisy
-forms and pages with two or more visible password fields.
+multi-step, late SPA forms, cross-origin iframes). **Field detection rules** live
+in pure layers (`src/core/autofill/{hints,classification,plan}.ts`; see
+[`docs/AUTOFILL.md`](docs/AUTOFILL.md)): lexical evidence is read only from
+`autocomplete` (parsed as tokens), `inputmode`, `name`, `id`, `placeholder`,
+`aria-label`, `aria-labelledby`, associated `<label>` text and `title`;
+arbitrary `data-*`/class metadata is deliberately ignored. Every field gets one
+exclusive role (`username`, `password`, `otp-single`, `otp-segment`,
+`none` or `ambiguous`); explicit `autocomplete` tokens win, strong OTP terms
+beat username words (`Email verification code`, `Login code`), weak
+verification words leave username fields intact, recognized OTP fields with
+unsupported structure never fall back to username, and contradictions stay
+unfilled. Ranking runs only within a role (email type, username/email
+autocomplete, email inputmode, username/phone hints, same-form/proximity
+bonuses), and a validated disjoint `FillPlan` rejects collisions before any
+write. Noisy hints/forms (search, coupon, newsletter, signup, forgot/reset, etc.)
+are skipped, and pages with 2+ visible password fields are left alone. Never
+overwrites non-empty fields, never submits forms, never logs credentials, and
+skips signup/search/newsletter/noisy forms and pages with two or more visible
+password fields.
 
 **Multiple matching accounts → native `<datalist>`:** the content script adds
 one hidden `<datalist>` element (no visible UI) and binds it to the login
@@ -411,6 +410,7 @@ crypt/
 ├── fixtures/                    # synthetic Apple/Chrome CSVs + vault.example.json
 ├── schema/vault.schema.json     # Vault v3 JSON Schema
 ├── docs/DESIGN.md               # storage/import/autofill design rationale
+├── docs/AUTOFILL.md             # autofill rule layers, invariants, add/remove rule workflow
 ├── docs/RELEASING.md            # tag releases + optional Chrome Web Store publishing
 ├── docs/PRIVACY.md              # store privacy policy
 ├── store/listing.md             # Chrome Web Store copy, permissions, screenshots index
@@ -423,7 +423,7 @@ crypt/
 ├── scripts/                     # extension-id, package-release, publish-cws, PSL refresh, icon generator
 ├── src/
 │   ├── background.ts            # toolbar → panel; credential/TOTP replies from v3 vault
-│   ├── content/autofill.ts      # silent autofill + native datalist suggestions
+│   ├── content/autofill.ts      # DOM adapter: snapshots, observers, datalist, writes
 │   ├── core/
 │   │   ├── i18n.ts              # zh/en dictionaries, browser-language resolution, t()
 │   │   ├── codes.ts             # live-code count, search matching and sorting
@@ -432,6 +432,9 @@ crypt/
 │   │   ├── csv.ts, totp.ts      # RFC 4180 CSV, Base32/otpauth/TOTP + toOtpAuthUri
 │   │   ├── domain.ts, psl.ts, psl-data.ts
 │   │   ├── autofill/match.ts    # strict host-scope matching + ordering
+│   │   ├── autofill/hints.ts    # pure lexical field evidence (no DOM)
+│   │   ├── autofill/classification.ts # exclusive field roles + segmented groups
+│   │   ├── autofill/plan.ts     # role ranking + disjoint FillPlan validation
 │   │   ├── storage/idb.ts, legacy.ts  # IndexedDB v3 + 0.2.x migration
 │   │   ├── providers/           # crypt, apple, chrome, shared, registry
 │   │   └── import/planner.ts    # preview + merge plan
@@ -446,7 +449,7 @@ crypt/
 
 ```bash
 npm test
-# 13 test files, 138 tests, all passing (no browser required)
+# 15 test files, 165 tests, all passing (no browser required)
 ```
 
 - `tests/providers.test.ts`: registry/detection; Apple, Chrome and Crypt
@@ -461,10 +464,15 @@ npm test
 - `tests/storage-v3.test.ts`: legacy 0.2.x payload migration.
 - `tests/autofill.test.ts`: strict host-scope matching, PSL/IP/localhost
   boundaries, multi-URL coverage and ordering.
-- `tests/autofill-hints.test.ts`: field-role classification (`one-time-code`
-  OTP input with login metadata is not a username, strong OTP labels,
-  username/phone/verification-email fields are not OTP, password-like text
-  fields).
+- `tests/autofill-hints.test.ts`: text normalization, autocomplete
+  token parsing, strong/weak OTP vocabulary, username/password/noisy hints
+  (including no metadata concatenation).
+- `tests/autofill-classification.test.ts`: exclusive field role decisions,
+  precedence and conflict (`ambiguous`) handling, OTP/username unsupported
+  fallback guard, segmented OTP group acceptance/rejection.
+- `tests/autofill-plan.test.ts`: role-restricted ranking, form scope,
+  contextual username fallback, hidden identifiers, datalist anchor selection
+  and disjoint `FillPlan` validation.
 - `tests/manager-qr.test.ts`: offline QR encoder + jsQR image decoding
   (versions up to 40, UTF-8, capacity limit, otpauth round-trip, inverted/blank
   pixels).

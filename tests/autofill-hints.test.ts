@@ -1,69 +1,118 @@
 import { describe, expect, it } from 'vitest';
-import { fieldHint, isOtpField, isPasswordField, type FieldSignals } from '../src/content/hints';
+import {
+  evidenceOfText,
+  fieldEvidence,
+  isNoisyForm,
+  normalizeText,
+  parseAutocomplete,
+  type FieldFacts,
+} from '../src/core/autofill/hints';
 
-function field(overrides: Partial<FieldSignals> = {}): FieldSignals {
+function facts(overrides: Partial<FieldFacts> = {}): FieldFacts {
   return {
     type: 'text',
     autocomplete: '',
     inputmode: '',
+    maxLength: -1,
     name: '',
     id: '',
     placeholder: '',
     ariaLabel: '',
     title: '',
     label: '',
-    data: '',
-    className: '',
     ...overrides,
   };
 }
 
-describe('autofill field-role hints', () => {
-  it('treats the one-time-code input with login metadata as OTP, not username', () => {
-    const otp = field({
-      id: '_r_5_-code',
-      name: 'code',
-      autocomplete: 'one-time-code',
-      inputmode: 'numeric',
-      placeholder: '代码',
-      label: 'Code',
-      data: 'loginWebAuthControl true rac ',
-      className: '_input_1kwl2_1 _target_1dwi4_152',
+describe('autofill lexical field evidence', () => {
+  it('normalizes camelCase, separators, case and whitespace before matching terms', () => {
+    expect(normalizeText('loginCode')).toBe('login code');
+    expect(normalizeText('one_time-code')).toBe('one time code');
+    expect(normalizeText(' E-mail ')).toBe('e mail');
+    expect(normalizeText('验证码')).toBe('验证码');
+  });
+
+  it('parses standard autocomplete tokens without treating unrelated tokens as login hints', () => {
+    expect(parseAutocomplete('section-login username webauthn')).toMatchObject({
+      oneTimeCode: false,
+      username: true,
+      currentPassword: false,
+      newPassword: false,
+      incompatible: false,
     });
-    expect(fieldHint(otp)).toContain('loginwebauthcontrol');
-    expect(isOtpField(otp)).toBe(true);
-    expect(isPasswordField(otp)).toBe(false);
+    expect(parseAutocomplete('one-time-code')).toMatchObject({ oneTimeCode: true, username: false });
+    expect(parseAutocomplete('current-password')).toMatchObject({ currentPassword: true, username: false });
+    expect(parseAutocomplete('new-password')).toMatchObject({ newPassword: true });
+    expect(parseAutocomplete('postal-code')).toMatchObject({ incompatible: true });
+    expect(parseAutocomplete('cc-number')).toMatchObject({ incompatible: true });
+    expect(parseAutocomplete('off')).toMatchObject({
+      oneTimeCode: false,
+      username: false,
+      currentPassword: false,
+      newPassword: false,
+      incompatible: false,
+    });
   });
 
-  it('keeps strong OTP labels out of username handling even when they mention a login identifier', () => {
-    for (const label of ['Email verification code', 'Phone verification code', 'Login code', 'Two-factor authentication code', '动态验证码']) {
-      expect(isOtpField(field({ label, data: 'loginWebAuthControl true' }))).toBe(true);
+  it('marks explicit one-time-code as strong OTP evidence independent of other attributes', () => {
+    const evidence = fieldEvidence(
+      facts({
+        autocomplete: 'one-time-code',
+        inputmode: 'numeric',
+        maxLength: 6,
+        name: 'code',
+        id: '_r_5_-code',
+        placeholder: '代码',
+        label: 'Code',
+      }),
+    );
+    expect(evidence.autocomplete.oneTimeCode).toBe(true);
+    expect(evidence.otpStrong).toBe(true);
+    expect(evidence.otpHint).toBe(true);
+    expect(evidence.username).toBe(false);
+    expect(evidence.password).toBe(false);
+    expect(evidence.noisy).toBe(false);
+  });
+
+  it('separates strong OTP phrases from weak verification words and username collisions', () => {
+    const strong = ['Email verification code', 'Phone verification code', 'Login code', 'Two-factor authentication code', '动态验证码'];
+    for (const label of strong) {
+      expect(fieldEvidence(facts({ label })).otpStrong).toBe(true);
     }
+    for (const label of ['Email verification code', 'Phone verification code', 'Login code']) {
+      expect(fieldEvidence(facts({ label })).username).toBe(true);
+    }
+    expect(fieldEvidence(facts({ label: 'Two-factor authentication code' })).username).toBe(false);
+    const weak = fieldEvidence(facts({ label: 'Email for verification' }));
+    expect(weak.username).toBe(true);
+    expect(weak.otpStrong).toBe(false);
+    expect(weak.description.otp).toBe('weak');
+    expect(weak.otpHint).toBe(true);
   });
 
-  it('does not classify username, phone or verification-email fields as OTP inputs', () => {
-    expect(
-      isOtpField(
-        field({
-          type: 'email',
-          autocomplete: 'username',
-          name: 'identifier',
-          label: 'Email or phone',
-          data: 'loginWebAuthControl true',
-        }),
-      ),
-    ).toBe(false);
-    expect(isOtpField(field({ type: 'tel', name: 'phone', autocomplete: 'tel', label: 'Phone number' }))).toBe(false);
-    expect(isOtpField(field({ name: 'user', label: 'Email for verification' }))).toBe(false);
-    expect(isOtpField(field({ autocomplete: 'username', label: 'Username' }))).toBe(false);
+  it('does not match "code" inside barcode/postcode and marks non-auth code fields noisy', () => {
+    for (const label of ['Barcode', 'Postal code', 'Coupon code', 'Search', 'Zip code', 'Country code']) {
+      expect(fieldEvidence(facts({ label })).noisy).toBe(true);
+    }
+    for (const label of ['Barcode', 'Search']) {
+      expect(fieldEvidence(facts({ label })).otpStrong).toBe(false);
+    }
+    expect(evidenceOfText('verification code').otp).toBe('strong');
+    expect(evidenceOfText('verify email').otp).toBe('weak');
   });
 
-  it('detects OTP fields without autocomplete and keeps password-like text fields intact', () => {
-    expect(isOtpField(field({ label: 'Verification code', inputmode: 'numeric' }))).toBe(true);
-    expect(isOtpField(field({ label: 'Enter code' }))).toBe(true);
-    expect(isOtpField(field({ data: 'testid otp-input' }))).toBe(true);
-    expect(isPasswordField(field({ type: 'password', name: 'Passwd' }))).toBe(true);
-    expect(isPasswordField(field({ name: 'Passwd', ariaLabel: '输入您的密码' }))).toBe(true);
-    expect(isPasswordField(field({ type: 'email', name: 'Passwd' }))).toBe(false);
+  it('recognizes username, phone, password and multilingual labels', () => {
+    expect(fieldEvidence(facts({ name: 'identifier', label: 'Email or phone' })).username).toBe(true);
+    expect(fieldEvidence(facts({ label: '手机号' })).username).toBe(true);
+    expect(fieldEvidence(facts({ inputmode: 'email' })).username).toBe(true);
+    expect(fieldEvidence(facts({ inputmode: 'tel' })).username).toBe(true);
+    expect(fieldEvidence(facts({ name: 'Passwd', ariaLabel: '输入您的密码' })).password).toBe(true);
+    expect(fieldEvidence(facts({ autocomplete: 'current-password' })).password).toBe(true);
+  });
+
+  it('recognizes noisy forms after normalization', () => {
+    expect(isNoisyForm('Sign up for newsletter')).toBe(true);
+    expect(isNoisyForm('注册 账号')).toBe(true);
+    expect(isNoisyForm('Login form')).toBe(false);
   });
 });

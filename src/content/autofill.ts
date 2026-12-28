@@ -5,18 +5,15 @@
 // field; the browser renders its own autofill-style suggestion dropdown.
 // It never logs credentials, never submits forms and never renders passwords.
 import {
-  fieldHint,
-  isOtpField,
-  isPasswordField,
-  NOISY_FORM,
-  NOISY_HINT,
-  OTP_HINT,
-  PASSWORD_HINT,
-  primaryFieldHint,
-  STRONG_OTP_HINT,
-  USERNAME_HINT,
-  type FieldSignals,
-} from './hints';
+  classifyFields,
+  isSegmentedBoxCandidate,
+  type ClassifiedField,
+  type FieldContext,
+  type FieldSnapshot,
+  type SegmentedGroupCandidate,
+} from '../core/autofill/classification';
+import { isNoisyForm, type FieldFacts } from '../core/autofill/hints';
+import { planFieldTargets, type PlannedTargets } from '../core/autofill/plan';
 
 (() => {
   'use strict';
@@ -29,14 +26,11 @@ import {
     hasTotp: boolean;
   }
 
-  interface UsernameCandidate {
-    input: HTMLInputElement;
-    score: number;
+  interface PageSnapshot {
+    fields: ClassifiedField[];
+    elements: HTMLInputElement[];
+    targets: PlannedTargets;
   }
-
-  type OtpTarget =
-    | { kind: 'single'; input: HTMLInputElement }
-    | { kind: 'segmented'; boxes: HTMLInputElement[] };
 
   const MSG_GET_MATCHES = 'CRYPT_GET_MATCHES';
   const MSG_GET_OTP = 'CRYPT_GET_OTP';
@@ -100,10 +94,6 @@ import {
     return true;
   }
 
-  function visibleInputs(): HTMLInputElement[] {
-    return Array.from(document.querySelectorAll('input')).filter((input) => isVisible(input));
-  }
-
   function labelHint(input: HTMLInputElement): string {
     const parts: string[] = [];
     if (input.labels) {
@@ -125,35 +115,6 @@ import {
     return parts.join(' ');
   }
 
-  function signalsOf(input: HTMLInputElement): FieldSignals {
-    const data = input.dataset || {};
-    const dataText = Object.keys(data)
-      .map((key) => key + ' ' + (data[key] ?? ''))
-      .join(' ');
-    return {
-      type: typeOf(input),
-      autocomplete: input.getAttribute('autocomplete') || '',
-      inputmode: input.getAttribute('inputmode') || '',
-      name: input.name || '',
-      id: input.id || '',
-      placeholder: input.placeholder || '',
-      ariaLabel: input.getAttribute('aria-label') || '',
-      title: input.getAttribute('title') || '',
-      label: labelHint(input),
-      data: dataText,
-      className: typeof input.className === 'string' ? input.className : '',
-    };
-  }
-
-  function hintOf(input: HTMLInputElement): string {
-    return fieldHint(signalsOf(input));
-  }
-
-  /** Treats real password inputs and text inputs explicitly labelled as passwords (e.g. Google's Passwd field) alike. */
-  function isPasswordLike(input: HTMLInputElement): boolean {
-    return isPasswordField(signalsOf(input));
-  }
-
   function formLooksNoisy(form: HTMLFormElement): boolean {
     const controls = Array.from(form.querySelectorAll('button, input[type=submit], a'))
       .slice(0, 20)
@@ -166,9 +127,96 @@ import {
       form.getAttribute('aria-label') || '',
       controls,
     ]
-      .join(' ')
-      .toLowerCase();
-    return NOISY_FORM.test(text);
+      .join(' ');
+    return isNoisyForm(text);
+  }
+
+  function factsOf(input: HTMLInputElement): FieldFacts {
+    return {
+      type: typeOf(input),
+      autocomplete: input.getAttribute('autocomplete') || '',
+      inputmode: input.getAttribute('inputmode') || '',
+      maxLength: input.getAttribute('maxlength') === '1' || input.maxLength === 1 ? 1 : input.maxLength,
+      name: input.name || '',
+      id: input.id || '',
+      placeholder: input.placeholder || '',
+      ariaLabel: input.getAttribute('aria-label') || '',
+      title: input.getAttribute('title') || '',
+      label: labelHint(input),
+    };
+  }
+
+  function withinAncestors(first: HTMLInputElement, second: HTMLInputElement): boolean {
+    let node: Element | null = first.parentElement;
+    for (let depth = 0; depth < 4 && node; depth += 1) {
+      if (node.contains(second)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function discoverSegmentedGroups(elements: HTMLInputElement[], snapshots: FieldSnapshot[]): SegmentedGroupCandidate[] {
+    const small = snapshots.filter(isSegmentedBoxCandidate);
+    const clusters: FieldSnapshot[][] = [];
+    for (const snapshot of small) {
+      const last = clusters[clusters.length - 1];
+      const input = elements[snapshot.key]!;
+      if (last && withinAncestors(elements[last[0]!.key]!, input)) last.push(snapshot);
+      else clusters.push([snapshot]);
+    }
+    return clusters.map((cluster) => {
+      const boxes = cluster.map((snapshot) => elements[snapshot.key]!);
+      let contextHint = '';
+      // Container id/aria-label only; arbitrary class/data metadata is ignored.
+      for (const element of [boxes[0], boxes[0]?.parentElement, boxes[0]?.parentElement?.parentElement]) {
+        if (!element) continue;
+        contextHint += ' ' + [element.id, element.getAttribute('aria-label') || ''].join(' ');
+      }
+      return { keys: cluster.map((snapshot) => snapshot.key), contextHint };
+    });
+  }
+
+  function buildPageSnapshot(): PageSnapshot {
+    const elements = Array.from(document.querySelectorAll('input'));
+    const formKeys = new Map<HTMLFormElement, number>();
+    const noisyForms = new Map<HTMLFormElement, boolean>();
+    let nextFormKey = 0;
+
+    const formKeyOf = (form: HTMLFormElement | null): number | null => {
+      if (!form) return null;
+      let key = formKeys.get(form);
+      if (key === undefined) {
+        key = nextFormKey;
+        nextFormKey += 1;
+        formKeys.set(form, key);
+      }
+      return key;
+    };
+    const formNoisyOf = (form: HTMLFormElement | null): boolean => {
+      if (!form) return false;
+      let noisy = noisyForms.get(form);
+      if (noisy === undefined) {
+        noisy = formLooksNoisy(form);
+        noisyForms.set(form, noisy);
+      }
+      return noisy;
+    };
+
+    const snapshots: FieldSnapshot[] = elements.map((input, key) => {
+      const form = input.form;
+      const facts = factsOf(input);
+      const context: FieldContext = {
+        visible: isVisible(input),
+        formKey: formKeyOf(form),
+        formNoisy: formNoisyOf(form),
+        active: input === document.activeElement,
+      };
+      return { key, facts, context };
+    });
+    const segments = discoverSegmentedGroups(elements, snapshots);
+    const fields = classifyFields(snapshots, segments);
+    const targets = planFieldTargets(fields);
+    return { fields, elements, targets };
   }
 
   function isFillable(input: HTMLInputElement): boolean {
@@ -245,188 +293,41 @@ import {
       .catch(() => null);
   }
 
-  function collectUsernameCandidates(inputs: HTMLInputElement[], passwordInput?: HTMLInputElement): UsernameCandidate[] {
-    const candidates: UsernameCandidate[] = [];
-    const passwordForm = passwordInput?.form ?? null;
-    const inputsInForm = passwordInput
-      ? inputs.filter((candidate) => (passwordForm ? candidate.form === passwordForm : true))
-      : [];
-    for (const input of inputs) {
-      const type = typeOf(input);
-      if (!(type === 'text' || type === 'email' || type === 'tel' || type === 'search')) continue;
-      if (input.maxLength === 1 || isPasswordLike(input)) continue;
-      const signals = signalsOf(input);
-      const hint = fieldHint(signals);
-      if (NOISY_HINT.test(hint)) continue;
-      if (isOtpField(signals)) continue;
-      if (!passwordInput && input.form && formLooksNoisy(input.form)) continue;
-      const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
-      const inputmode = (input.getAttribute('inputmode') || '').toLowerCase();
-      // A username input normally precedes the password field, but some
-      // DOM layouts/portals reverse the order; allow it with a small penalty.
-      const afterPassword = Boolean(
-        passwordInput && !(input.compareDocumentPosition(passwordInput) & Node.DOCUMENT_POSITION_FOLLOWING),
-      );
-      let score = 0;
-      if (type === 'email') score += 6;
-      if (inputmode === 'email') score += 3;
-      if (/username|email|e-mail/.test(autocomplete)) score += 5;
-      if (USERNAME_HINT.test(hint)) score += 4;
-      if (passwordInput) {
-        if (input.form && input.form === passwordForm) score += 3;
-        const distance = inputsInForm.indexOf(passwordInput) - inputsInForm.indexOf(input);
-        if (distance > 0 && distance <= 3) score += 4 - distance;
-        if (afterPassword) score -= 2;
-      }
-      if (score >= 4) candidates.push({ input, score });
+  function identifierValue(page: PageSnapshot, field: ClassifiedField): string {
+    if (field.decision.role !== 'username') return '';
+    const input = page.elements[field.key];
+    if (!input) return '';
+    return normalizeUsername(input.value);
+  }
+
+  function currentUsernameValue(page: PageSnapshot, preferred?: ClassifiedField): string {
+    if (preferred) {
+      const input = page.elements[preferred.key];
+      if (input && input.value.trim()) return normalizeUsername(input.value);
     }
-    candidates.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      const position = a.input.compareDocumentPosition(b.input);
-      if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
-      if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1;
-      return 0;
-    });
-    return candidates;
-  }
-
-  function loginLikeValue(input: HTMLInputElement): string {
-    if (isPasswordLike(input) || input.maxLength === 1) return '';
-    const value = normalizeUsername(input.value);
-    if (!value) return '';
-    const signals = signalsOf(input);
-    if (isOtpField(signals)) return '';
-    const hint = fieldHint(signals);
-    if (NOISY_HINT.test(hint)) return '';
-    const type = signals.type;
-    const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
-    const loginLike =
-      type === 'email' ||
-      /username|email|e-mail/.test(autocomplete) ||
-      (USERNAME_HINT.test(hint) && !OTP_HINT.test(hint) && !PASSWORD_HINT.test(hint));
-    return loginLike ? value : '';
-  }
-
-  function currentUsernameValue(inputs: HTMLInputElement[], preferred?: HTMLInputElement): string {
-    if (preferred && preferred.value.trim()) return normalizeUsername(preferred.value);
-    for (const input of inputs) {
-      const value = loginLikeValue(input);
+    for (const field of page.fields) {
+      if (!field.context.visible) continue;
+      const value = identifierValue(page, field);
       if (value) return value;
     }
     return '';
   }
 
   /** Reads a prefilled identifier from hidden/off-screen step inputs (e.g. Google keeps the previous email around). */
-  function hiddenUsernameValue(visible: HTMLInputElement[]): string {
-    const visibleSet = new Set(visible);
-    for (const input of Array.from(document.querySelectorAll('input'))) {
-      if (visibleSet.has(input)) continue;
-      const value = loginLikeValue(input);
+  function hiddenUsernameValue(page: PageSnapshot): string {
+    for (const field of page.fields) {
+      if (field.context.visible) continue;
+      const value = identifierValue(page, field);
       if (value) return value;
     }
     return '';
   }
 
-  function otpSingleCandidates(inputs: HTMLInputElement[], passwords: HTMLInputElement[]): Array<{ input: HTMLInputElement; score: number }> {
-    const password = passwords.length === 1 ? passwords[0] : undefined;
-    const result: Array<{ input: HTMLInputElement; score: number }> = [];
-    for (const input of inputs) {
-      const type = typeOf(input);
-      if (!(type === 'text' || type === 'tel' || type === 'number')) continue;
-      if (input.maxLength === 1 || isPasswordLike(input)) continue;
-      const signals = signalsOf(input);
-      const hint = fieldHint(signals);
-      if (NOISY_HINT.test(hint)) continue;
-      const primary = primaryFieldHint(signals);
-      if (USERNAME_HINT.test(primary) && !STRONG_OTP_HINT.test(primary)) continue;
-      if (USERNAME_HINT.test(hint) && !OTP_HINT.test(hint)) continue;
-      const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
-      let score = 0;
-      if (autocomplete === 'one-time-code') score += 12;
-      if (/one-time-code|otp|totp|2fa|mfa|two.?factor/.test(hint)) score += 8;
-      if (/verif|passcode|security.?code|auth.?code|code|验证码|校验码|动态码|安全码|两步验证|双重验证/.test(hint)) score += 5;
-      if ((input.getAttribute('inputmode') || '').toLowerCase() === 'numeric' || type === 'number') score += 2;
-      if (password) {
-        if (input.form && input.form === password.form) score += 3;
-        if (password.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING) score += 1;
-      }
-      if (input === document.activeElement) score += 1;
-      if (score >= 4) result.push({ input, score });
-    }
-    result.sort((a, b) => b.score - a.score);
-    return result;
-  }
-
-  function withinAncestors(first: HTMLInputElement, second: HTMLInputElement): boolean {
-    let node: Element | null = first.parentElement;
-    for (let depth = 0; depth < 4 && node; depth += 1) {
-      if (node.contains(second)) return true;
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  function clusterHint(boxes: HTMLInputElement[]): string {
-    let extra = '';
-    for (const element of [boxes[0], boxes[0]?.parentElement, boxes[0]?.parentElement?.parentElement]) {
-      if (!element) continue;
-      extra +=
-        ' ' +
-        [element.id, typeof element.className === 'string' ? element.className : '', element.getAttribute('aria-label') || ''].join(' ');
-    }
-    return (boxes.map((box) => hintOf(box)).join(' ') + extra).toLowerCase();
-  }
-
-  function findOtpTarget(inputs: HTMLInputElement[], passwords: HTMLInputElement[]): OtpTarget | null {
-    const singles = otpSingleCandidates(inputs, passwords);
-    if (singles.length > 0) return { kind: 'single', input: singles[0]!.input };
-
-    const smallInputs = inputs.filter((input) => {
-      const type = typeOf(input);
-      if (!(type === 'text' || type === 'tel' || type === 'number' || type === 'password')) return false;
-      if (isPasswordLike(input)) return false;
-      return input.getAttribute('maxlength') === '1' || input.maxLength === 1;
-    });
-    const clusters: HTMLInputElement[][] = [];
-    for (const input of smallInputs) {
-      const last = clusters[clusters.length - 1];
-      if (last && withinAncestors(last[0]!, input)) last.push(input);
-      else clusters.push([input]);
-    }
-    const password = passwords.length === 1 ? passwords[0] : undefined;
-    const candidates = clusters
-      .filter((cluster) => cluster.length >= 4 && cluster.length <= 10)
-      .map((cluster) => {
-        const hint = clusterHint(cluster);
-        const allNumeric = cluster.every(
-          (box) => (box.getAttribute('inputmode') || '').toLowerCase() === 'numeric' || typeOf(box) === 'number',
-        );
-        const looksLikeOtp = OTP_HINT.test(hint) || allNumeric;
-        let score = 0;
-        if (OTP_HINT.test(hint)) score += 5;
-        if (allNumeric) score += 2;
-        if (password && cluster[0]!.form && cluster[0]!.form === password.form) score += 2;
-        return { cluster, score, looksLikeOtp };
-      })
-      .filter((entry) => entry.looksLikeOtp)
-      .sort((a, b) => b.score - a.score);
-    const chosen = candidates[0];
-    if (!chosen) return null;
-    return { kind: 'segmented', boxes: chosen.cluster };
-  }
-
-  function fillCredentials(credential: Credential, inputs: HTMLInputElement[], force: boolean): void {
-    const passwords = inputs.filter(isPasswordLike);
-    if (passwords.length > 1) return;
-    if (passwords.length === 1) {
-      const passwordInput = passwords[0]!;
-      const userInput = collectUsernameCandidates(inputs, passwordInput)[0]?.input;
-      if (userInput && credential.username) setField(userInput, credential.username, force);
-      if (credential.password) setField(passwordInput, credential.password, force);
-      return;
-    }
-    const userInput = collectUsernameCandidates(inputs)[0]?.input;
+  function fillCredentials(credential: Credential, page: PageSnapshot, force: boolean): void {
+    const passwordInput = page.targets.password ? page.elements[page.targets.password.key] : undefined;
+    const userInput = page.targets.username ? page.elements[page.targets.username.key] : undefined;
     if (userInput && credential.username) setField(userInput, credential.username, force);
+    if (passwordInput && credential.password) setField(passwordInput, credential.password, force);
   }
 
   function clearAutofilledField(input: HTMLInputElement): void {
@@ -443,12 +344,12 @@ import {
     filledFields.delete(input);
   }
 
-  async function fillOtpForCredential(credential: Credential, inputs: HTMLInputElement[], force: boolean): Promise<void> {
-    const passwords = inputs.filter(isPasswordLike);
-    if (passwords.length > 1) return;
-    const target = findOtpTarget(inputs, passwords);
-    if (!target) return;
-    const fields = target.kind === 'single' ? [target.input] : target.boxes;
+  async function fillOtpForCredential(credential: Credential, page: PageSnapshot, force: boolean): Promise<void> {
+    const otp = page.targets.otp;
+    if (!otp) return;
+    const targetFields = otp.kind === 'single' ? [otp.field] : otp.fields;
+    const fields = targetFields.map((field) => page.elements[field.key]).filter((input): input is HTMLInputElement => Boolean(input));
+    if (fields.length !== targetFields.length) return;
     // Switching to an account without TOTP: clear only OTP fields that Crypt filled itself.
     if (!credential.hasTotp) {
       if (force) for (const field of fields) clearAutofilledField(field);
@@ -463,8 +364,8 @@ import {
       if (force) for (const field of fields) clearAutofilledField(field);
       return;
     }
-    if (target.kind === 'single') {
-      setField(target.input, code, force);
+    if (otp.kind === 'single') {
+      setField(fields[0]!, code, force);
       return;
     }
     if (code.length > fields.length) {
@@ -479,9 +380,9 @@ import {
     }
   }
 
-  async function fillWithCredential(credential: Credential, force: boolean, inputs: HTMLInputElement[]): Promise<void> {
-    fillCredentials(credential, inputs, force);
-    await fillOtpForCredential(credential, inputs, force);
+  async function fillWithCredential(credential: Credential, force: boolean, page: PageSnapshot): Promise<void> {
+    fillCredentials(credential, page, force);
+    await fillOtpForCredential(credential, page, force);
   }
 
   // ---------------------------------------------------------------------------
@@ -558,17 +459,17 @@ import {
     selectionApplying = true;
     try {
       selectedCredentialId = credential.id;
-      const inputs = visibleInputs();
-      const passwords = inputs.filter(isPasswordLike);
-      const usernameCandidates = passwords.length === 1 ? collectUsernameCandidates(inputs, passwords[0]) : collectUsernameCandidates(inputs);
-      const isUsernameField = usernameCandidates.some((entry) => entry.input === input);
+      const initial = buildPageSnapshot();
+      const anchorKey = initial.elements.indexOf(input);
+      const anchorField = anchorKey >= 0 ? initial.fields[anchorKey] : undefined;
+      const isUsernameField = anchorField?.decision.role === 'username' || initial.targets.username?.key === anchorKey;
       if (isUsernameField) {
         if (!credential.username.trim()) setField(input, '', true);
       } else {
-        // OTP-only target: clear the suggestion marker before filling the code.
+        // OTP-only/password-only target: clear the suggestion marker before filling.
         setField(input, '', true);
       }
-      await fillWithCredential(credential, true, visibleInputs());
+      await fillWithCredential(credential, true, buildPageSnapshot());
     } finally {
       selectionApplying = false;
     }
@@ -579,24 +480,12 @@ import {
   // ---------------------------------------------------------------------------
 
   async function scanPage(): Promise<void> {
-    const inputs = visibleInputs();
-    if (inputs.length === 0) {
+    const page = buildPageSnapshot();
+    if (!page.targets.hasWork) {
       currentMatches = [];
       removeDatalist();
       return;
     }
-    const passwords = inputs.filter(isPasswordLike);
-    const passwordMode = passwords.length === 1;
-    const usersForPassword = passwordMode ? collectUsernameCandidates(inputs, passwords[0]) : [];
-    const usersOnly = passwords.length === 0 ? collectUsernameCandidates(inputs) : [];
-    const otpTarget = passwords.length <= 1 ? findOtpTarget(inputs, passwords) : null;
-    const hasWork = passwordMode || (passwords.length === 0 && usersOnly.length > 0) || otpTarget !== null;
-    if (!hasWork) {
-      currentMatches = [];
-      removeDatalist();
-      return;
-    }
-    const userInput = passwordMode ? usersForPassword[0]?.input : passwords.length === 0 ? usersOnly[0]?.input : undefined;
     const forceRefresh = refreshNextScan;
     refreshNextScan = false;
     const matches = await requestCredentials(forceRefresh);
@@ -609,26 +498,17 @@ import {
     currentMatches = matches;
     if (selectedCredentialId && !matches.some((entry) => entry.id === selectedCredentialId)) selectedCredentialId = null;
 
-    // Password-only steps have no username input; attach the native datalist
-    // directly to a text password field so native suggestions still work.
-    const passwordListTarget =
-      passwords.length === 1 && typeOf(passwords[0]!) !== 'password' ? passwords[0] : undefined;
-    const datalistTarget =
-      matches.length > 1
-        ? userInput ??
-          (otpTarget && otpTarget.kind === 'single' ? otpTarget.input : undefined) ??
-          passwordListTarget
-        : undefined;
+    const datalistTarget = matches.length > 1 && page.targets.datalist ? page.elements[page.targets.datalist.key] : undefined;
     if (datalistTarget) ensureDatalist(matches, datalistTarget);
     else removeDatalist();
 
-    const usernameValue = currentUsernameValue(inputs, userInput);
-    const hiddenUsername = usernameValue ? '' : hiddenUsernameValue(inputs);
+    const usernameValue = currentUsernameValue(page, page.targets.username);
+    const hiddenUsername = usernameValue ? '' : hiddenUsernameValue(page);
     if (matches.length === 1) {
       const only = matches[0]!;
       // A prefilled username that belongs to a different account: do not guess a password.
       if (usernameValue && normalizeUsername(only.username) !== usernameValue) return;
-      await fillWithCredential(only, false, inputs);
+      await fillWithCredential(only, false, page);
       return;
     }
 
@@ -647,7 +527,7 @@ import {
     } else if (!effective && hiddenUsername) {
       effective = matches.find((entry) => normalizeUsername(entry.username) === hiddenUsername) ?? null;
     }
-    if (effective) await fillWithCredential(effective, false, inputs);
+    if (effective) await fillWithCredential(effective, false, page);
   }
 
   async function runScan(): Promise<void> {
