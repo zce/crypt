@@ -2,7 +2,7 @@ import { t } from '../i18n';
 import { appleProvider } from './apple';
 import { chromeProvider } from './chrome';
 import { cryptProvider } from './crypt';
-import type { ProviderId, VaultProvider } from './types';
+import type { VaultProvider } from './types';
 import type { Vault } from '../schema';
 
 export type * from './types';
@@ -86,14 +86,4 @@ export function autoDetectProvider(input: string): ProviderDetection | null {
   const top = detectProviders(input)[0];
   if (!top || top.confidence < AUTO_DETECT_THRESHOLD) return null;
   return top;
-}
-
-/** Picks a provider by explicit id, or auto-detects; falls back to the given provider when requested. */
-export function resolveImportProvider(input: string, preferredId?: ProviderId | 'auto'): { provider: VaultProvider; detected: boolean } | null {
-  if (preferredId && preferredId !== 'auto') {
-    const provider = getProvider(preferredId);
-    return provider ? { provider, detected: false } : null;
-  }
-  const detected = autoDetectProvider(input);
-  return detected ? { provider: detected.provider, detected: true } : null;
 }

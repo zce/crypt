@@ -2,7 +2,7 @@ import { t } from '../i18n';
 import { encodeCsvField, parseCsv } from '../csv';
 import type { CsvRecord, CsvTable } from '../csv';
 import { parseUrl } from '../domain';
-import { parseOtpAuthUri, parseTotpValue, TotpError } from '../totp';
+import { parseOtpAuthUri, TotpError } from '../totp';
 import type { ImportedAccount, ProviderIssue } from './types';
 
 export function issue(level: 'warning' | 'error', code: string, message: string, row?: Pick<CsvRecord, 'row' | 'line'>): ProviderIssue {
@@ -85,17 +85,6 @@ export function parseOtpAuthWarning(raw: string, row: CsvRecord): { totp?: Impor
   } catch (error) {
     const reason = error instanceof TotpError ? error.message : t('common.invalidFormat');
     return { warning: issue('warning', 'invalid_totp', t('core.provider.invalid_otpauth', { reason }), row) };
-  }
-}
-
-export function parseTotpValueWarning(raw: string, row: CsvRecord): { totp?: ImportedAccount['totp']; warning?: ProviderIssue } {
-  const value = raw.trim();
-  if (!value) return {};
-  try {
-    return { totp: parseTotpValue(value) };
-  } catch (error) {
-    const reason = error instanceof TotpError ? error.message : t('common.invalidFormat');
-    return { warning: issue('warning', 'invalid_totp', t('core.provider.invalid_totp', { reason }), row) };
   }
 }
 

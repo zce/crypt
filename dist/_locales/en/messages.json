@@ -1,8 +1,0 @@
-{
-  "extensionDescription": {
-    "message": "Local password and TOTP autofill: full-page manager, multi-source import/export, silent page fill, no network requests."
-  },
-  "actionTitle": {
-    "message": "Crypt — Manager"
-  }
-}
