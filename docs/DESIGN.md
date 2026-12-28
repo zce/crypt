@@ -117,7 +117,10 @@ resulting Vault v3 happens before any commit.
   `type=text` inputs with explicit password hints (name/id/aria-label/label/
   placeholder/autocomplete such as Google's `name=Passwd` + password aria-label)
   are treated as password fields, so password-only steps fill even without a
-  username input. Noisy signup/search/newsletter contexts and pages with 2+
+  username input. Explicit OTP fields (`autocomplete=one-time-code`, OTP/TOTP/
+  2FA/verification-code labels) take precedence over username signals from
+  framework metadata such as `data-login-web-auth-control` and are never filled
+  as usernames. Noisy signup/search/newsletter contexts and pages with 2+
   visible password fields are skipped; Shadow DOM and contenteditable are not
   traversed. Zero injected elements.
 - Multiple matches: no custom UI. One hidden datalist element with options for

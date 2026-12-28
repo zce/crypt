@@ -1,9 +1,23 @@
 // Silent autofill content script. Bundled as a standalone classic script
-// (no imports/exports) and injected into http/https pages and frames.
+// and injected into http/https pages and frames.
 // Single matching account: silent fill with zero injected elements.
 // Multiple matching accounts: one hidden native <datalist> bound to the login
 // field; the browser renders its own autofill-style suggestion dropdown.
 // It never logs credentials, never submits forms and never renders passwords.
+import {
+  fieldHint,
+  isOtpField,
+  isPasswordField,
+  NOISY_FORM,
+  NOISY_HINT,
+  OTP_HINT,
+  PASSWORD_HINT,
+  primaryFieldHint,
+  STRONG_OTP_HINT,
+  USERNAME_HINT,
+  type FieldSignals,
+} from './hints';
+
 (() => {
   'use strict';
 
@@ -44,12 +58,6 @@
   function tr(zh: string, en: string): string {
     return uiLocale === 'zh' ? zh : en;
   }
-
-  const USERNAME_HINT = /user|email|e-mail|login|account|identifier|phone|mobile|telephone|\btel\b|用户名|邮箱|账号|帐号|手机|电话/;
-  const OTP_HINT = /one-time-code|otp|totp|2fa|mfa|two.?factor|verif|passcode|security.?code|auth.?code|code|验证码|校验码|动态码|安全码|两步验证|双重验证/;
-  const NOISY_HINT = /search|query|coupon|promo|newsletter|subscribe|captcha|country|postal|zip|cvv|cvc|invite|搜索|优惠|订阅|国家|邮编|邀请/;
-  const NOISY_FORM = /newsletter|subscribe|search|promo|coupon|sign.?up|register|create.?account|forgot|reset|搜索|订阅|优惠|活动|注册|找回/;
-  const PASSWORD_HINT = /passw|passwd|pwd|密码|密碼|パスワード|비밀번호/;
 
   // Zero-width prefix distinguishes a native datalist selection from manual typing.
   const DATALIST_MARKER = '\u200B';
@@ -117,50 +125,33 @@
     return parts.join(' ');
   }
 
-  function hintOf(input: HTMLInputElement): string {
+  function signalsOf(input: HTMLInputElement): FieldSignals {
     const data = input.dataset || {};
     const dataText = Object.keys(data)
       .map((key) => key + ' ' + (data[key] ?? ''))
       .join(' ');
-    return [
-      input.getAttribute('autocomplete') || '',
-      input.getAttribute('inputmode') || '',
-      input.name || '',
-      input.id || '',
-      input.placeholder || '',
-      input.getAttribute('aria-label') || '',
-      input.getAttribute('title') || '',
-      labelHint(input),
-      dataText,
-      typeof input.className === 'string' ? input.className : '',
-    ]
-      .join(' ')
-      .toLowerCase();
+    return {
+      type: typeOf(input),
+      autocomplete: input.getAttribute('autocomplete') || '',
+      inputmode: input.getAttribute('inputmode') || '',
+      name: input.name || '',
+      id: input.id || '',
+      placeholder: input.placeholder || '',
+      ariaLabel: input.getAttribute('aria-label') || '',
+      title: input.getAttribute('title') || '',
+      label: labelHint(input),
+      data: dataText,
+      className: typeof input.className === 'string' ? input.className : '',
+    };
   }
 
-  function passwordHintOf(input: HTMLInputElement): string {
-    return [
-      input.getAttribute('autocomplete') || '',
-      input.name || '',
-      input.id || '',
-      input.placeholder || '',
-      input.getAttribute('aria-label') || '',
-      input.getAttribute('title') || '',
-      labelHint(input),
-    ]
-      .join(' ')
-      .toLowerCase();
+  function hintOf(input: HTMLInputElement): string {
+    return fieldHint(signalsOf(input));
   }
 
   /** Treats real password inputs and text inputs explicitly labelled as passwords (e.g. Google's Passwd field) alike. */
   function isPasswordLike(input: HTMLInputElement): boolean {
-    const type = typeOf(input);
-    if (type === 'password') return true;
-    if (type !== 'text') return false;
-    const hint = passwordHintOf(input);
-    if (!PASSWORD_HINT.test(hint)) return false;
-    if (USERNAME_HINT.test(hint) || OTP_HINT.test(hint)) return false;
-    return true;
+    return isPasswordField(signalsOf(input));
   }
 
   function formLooksNoisy(form: HTMLFormElement): boolean {
@@ -264,9 +255,10 @@
       const type = typeOf(input);
       if (!(type === 'text' || type === 'email' || type === 'tel' || type === 'search')) continue;
       if (input.maxLength === 1 || isPasswordLike(input)) continue;
-      const hint = hintOf(input);
+      const signals = signalsOf(input);
+      const hint = fieldHint(signals);
       if (NOISY_HINT.test(hint)) continue;
-      if (OTP_HINT.test(hint) && !USERNAME_HINT.test(hint)) continue;
+      if (isOtpField(signals)) continue;
       if (!passwordInput && input.form && formLooksNoisy(input.form)) continue;
       const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
       const inputmode = (input.getAttribute('inputmode') || '').toLowerCase();
@@ -302,9 +294,11 @@
     if (isPasswordLike(input) || input.maxLength === 1) return '';
     const value = normalizeUsername(input.value);
     if (!value) return '';
-    const type = typeOf(input);
-    const hint = hintOf(input);
+    const signals = signalsOf(input);
+    if (isOtpField(signals)) return '';
+    const hint = fieldHint(signals);
     if (NOISY_HINT.test(hint)) return '';
+    const type = signals.type;
     const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
     const loginLike =
       type === 'email' ||
@@ -340,8 +334,11 @@
       const type = typeOf(input);
       if (!(type === 'text' || type === 'tel' || type === 'number')) continue;
       if (input.maxLength === 1 || isPasswordLike(input)) continue;
-      const hint = hintOf(input);
+      const signals = signalsOf(input);
+      const hint = fieldHint(signals);
       if (NOISY_HINT.test(hint)) continue;
+      const primary = primaryFieldHint(signals);
+      if (USERNAME_HINT.test(primary) && !STRONG_OTP_HINT.test(primary)) continue;
       if (USERNAME_HINT.test(hint) && !OTP_HINT.test(hint)) continue;
       const autocomplete = (input.getAttribute('autocomplete') || '').toLowerCase();
       let score = 0;

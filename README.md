@@ -260,10 +260,13 @@ password fields; hints are read from
 and class names. Inputs are scored (email type, username/email autocomplete,
 email inputmode, username/email/login/account/phone/手机/电话 hints, same-form
 and proximity bonuses; fields after the password input get a smaller fallback
-score) and the highest-scoring field is used. Noisy hints/forms (search,
-coupon, newsletter, signup, forgot/reset, etc.) are skipped, OTP-hint-only fields
-are not treated as usernames, and pages with 2+ visible password fields are left
-alone. Never overwrites non-empty fields, never
+score) and the highest-scoring field is used. Fields with
+`autocomplete="one-time-code"` or explicit OTP/verification-code hints are never
+treated as usernames even when framework metadata such as
+`data-login-web-auth-control` contains words like `login`; weaker OTP-only hints
+are also excluded. Noisy hints/forms (search, coupon, newsletter, signup,
+forgot/reset, etc.) are skipped, and pages with 2+ visible password fields are
+left alone. Never overwrites non-empty fields, never
 submits forms, never logs credentials, and skips signup/search/newsletter/noisy
 forms and pages with two or more visible password fields.
 
@@ -443,7 +446,7 @@ crypt/
 
 ```bash
 npm test
-# 12 test files, 134 tests, all passing (no browser required)
+# 13 test files, 138 tests, all passing (no browser required)
 ```
 
 - `tests/providers.test.ts`: registry/detection; Apple, Chrome and Crypt
@@ -458,6 +461,10 @@ npm test
 - `tests/storage-v3.test.ts`: legacy 0.2.x payload migration.
 - `tests/autofill.test.ts`: strict host-scope matching, PSL/IP/localhost
   boundaries, multi-URL coverage and ordering.
+- `tests/autofill-hints.test.ts`: field-role classification (`one-time-code`
+  OTP input with login metadata is not a username, strong OTP labels,
+  username/phone/verification-email fields are not OTP, password-like text
+  fields).
 - `tests/manager-qr.test.ts`: offline QR encoder + jsQR image decoding
   (versions up to 40, UTF-8, capacity limit, otpauth round-trip, inverted/blank
   pixels).
